@@ -147,12 +147,14 @@ esac
 
 # No-VM mode: rootless Docker that already lists kib's gVisor runtime. The box is root inside.
 _vm_rt="kib-gvisor-$(sed -n 's/^GVISOR_VERSION=//p' "$KIB_ROOT/host/vm.sh")"
-mkdir -p "$_vm_dir/rl" "$_vm_dir/rf"
+mkdir -p "$_vm_dir/rl" "$_vm_dir/rf" "$_vm_dir/nd"
 printf '#!/bin/sh\necho "name=rootless %s"\n' "$_vm_rt" >"$_vm_dir/rl/docker"
 # Rootful: what it lists is in $_vm_dir/rf-runtimes. A fake sudo records any call: kib never may.
 printf '#!/bin/sh\necho "name=seccomp $(cat %s/rf-runtimes 2>/dev/null)"\n' "$_vm_dir" >"$_vm_dir/rf/docker"
 printf '#!/bin/sh\necho "$*" >>%s/sudo-calls\n' "$_vm_dir" >"$_vm_dir/rf/sudo"
-chmod +x "$_vm_dir/rl/docker" "$_vm_dir/rf/docker" "$_vm_dir/rf/sudo"
+# No Docker answers: a stub, since CI runners ship a real rootful one in /usr/bin.
+printf '#!/bin/sh\nexit 1\n' >"$_vm_dir/nd/docker"
+chmod +x "$_vm_dir/rl/docker" "$_vm_dir/rf/docker" "$_vm_dir/rf/sudo" "$_vm_dir/nd/docker"
 _vm_t_rootless() { KIB_OS=$1 && KIB_CFG_VM=off && vm_use claude && echo "$(box_uid):$(box_gid) $(_vm_t_engine)"; }
 is "vm = off: no VM, the box runs as root (this user outside)" "0:0 native" \
     "$(_vm_run "$_vm_dir/rl:$PATH" _vm_t_rootless linux | tail -1)"
@@ -170,7 +172,7 @@ is "nothing set, macOS: the VM, rootless Docker or not" "vm" \
 is "vm = on keeps the VM on Linux with rootless Docker" "vm" \
     "$(_vm_run "$_vm_dir/rl:$PATH" _vm_t_default linux on | tail -1)"
 _vm_t_norootless() { KIB_OS=linux && KIB_CFG_VM=off && vm_use claude && echo returned; }
-case "$(_vm_run /usr/bin:/bin _vm_t_norootless)" in
+case "$(_vm_run "$_vm_dir/nd:/usr/bin:/bin" _vm_t_norootless)" in
     *returned) fail "vm = off without rootless Docker fell back to something" ;;
     *"kib never runs"*"dockerd-rootless-setuptool.sh install"*) pass "vm = off, no Docker: the rootless steps, then stop" ;;
     *) fail "vm = off, no Docker: stopped without the steps" ;;
