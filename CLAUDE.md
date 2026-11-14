@@ -172,6 +172,9 @@ One line each; the full story is in the `docs/design-notes/` file in parentheses
   `kib_session_state`, SOURCED by guard and diagnostic alike — never copied. Keep the poll
   subprocess-free (markers or nothing), keep `--what=sleep` (`idle` kills lid-shut tasks), keep the
   post-resume SETTLE window, and keep `--who` a space-free `claude-code` token. (`sleep-guard.md`)
+- **Keep `sleep-pause.sh`'s park wait** — a no-VM box must be paused AND sit ~3 s under the delay
+  lock before the suspend, so gVisor's clock updater parks; a bare `docker pause` still froze every
+  timeout for the length of the sleep (gVisor #17667). (`sleep-guard.md`)
 - **Don't re-enable `leftArrowOpensAgents`, and don't re-investigate the ←-key data loss** — the
   sandbox is exonerated; it's the binary's abort-then-fork. Keep the pin. (`terminal-and-security.md`)
 - **Don't re-pin the box's config dir to a fixed `/home/hostuser` spelling** — it mounts at the

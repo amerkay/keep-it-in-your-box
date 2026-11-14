@@ -489,7 +489,7 @@ kib_cleanup() {
     # A killed TUI leaves mouse reporting on and the cursor hidden; every mouse move types codes.
     [ ! -t 1 ] || printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?25h'
 
-    kill "$SLEEP_GUARD_PID" 2>/dev/null || true
+    kill "$SLEEP_GUARD_PID" "${SLEEP_PAUSE_PID:-}" 2>/dev/null || true
 
     if [ "$EPHEMERAL" = 1 ]; then
         teardown_container
@@ -547,6 +547,18 @@ kib_run_session() {
     # keep holding the project's shared lock and stop the container from ever being torn down.
     "$KIB_ROOT/host/sleep-guard.sh" "$CNAME" "$SESSION_TAG" "$SLEEP_STATE" 200>&- 201>&- 205>&- &
     SLEEP_GUARD_PID=$!
+    # gVisor on the host clock freezes a box's timeouts after a sleep unless it slept paused.
+    # The VM's kernel counts host sleep, so its boxes need nothing. (sleep-guard.md)
+    SLEEP_PAUSE_PID=""
+    if engine_native; then
+        if command -v gdbus >/dev/null 2>&1; then
+            "$KIB_ROOT/host/sleep-pause.sh" "$CNAME" 200>&- 201>&- 205>&- &
+            SLEEP_PAUSE_PID=$!
+        else
+            echo "⚠️  kib: no gdbus, so this box may freeze after the laptop sleeps." \
+                "Install it (Debian/Ubuntu: libglib2.0-bin)." >&2
+        fi
+    fi
 
     trap kib_cleanup EXIT
     # Bash dies on SIGHUP (window closed) and SIGTERM *without* running the EXIT trap, which

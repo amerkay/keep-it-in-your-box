@@ -150,6 +150,38 @@ those alternatives is a dead end below.
   opt-out (anthropics/claude-code#21432); there is no Linux equivalent, which is why the guard
   carries the whole job here.
 
+## gVisor boxes freeze after a host sleep (no-VM engines)
+
+**Bug (gVisor #17667; 20261102.0 and 20261109.0):** the TSC keeps counting through
+s2idle, but host `CLOCK_MONOTONIC` does not. For up to 1 s after wake, gVisor's calibrated clock
+extrapolates from stale parameters and reads "now + the whole sleep". Any Sentry read in that
+window raises `Timekeeper.monotonicLowerBound`, and nothing lowers it again (only restore does).
+Sentry-side MONOTONIC then stands still for about as long as the host slept. Every timeout in the
+box stalls (`sleep 1`, Claude's TUI), and `SampledTimer`s spin at 100–400% CPU. Guest vDSO reads
+skip the clamp, so `time.monotonic()` in the box looks fine; test with a raw `clock_gettime`
+syscall. It is a race, so short sleeps often escape. gVisor #14429's logs show the same error.
+
+**Fix (`host/sleep-pause.sh`, no-VM sessions):** park gVisor's clock updater before the suspend.
+The updater parks after one clock-quiet interval (1 s) with no running task, and a parked updater
+recalibrates *before* its next read (`Timekeeper.addRef` → `update(true)`), so the first read after
+wake is fresh and the floor is never raised. On logind's `PrepareForSleep(true)` the script holds a
+*delay* lock (WHO `kib-pause`, never `claude-code`), runs `docker pause` on the box, waits
+`SLEEP_PAUSE_PARK=3` s while paused tasks' pending timers fire out, then releases the lock. It
+unpauses on wake. That parked first update calibrates across the suspend, so the clock runs slow
+for about 1 s until the normal "Extreme clock error" reset; it lags and never jumps ahead. It needs
+`gdbus`; `dbus-monitor` and `busctl monitor` need root. **Residual:** a clock read in the last second
+before the suspend (a repeating timer, late network traffic) leaves the updater active, and the
+race is back. kib's VM (`kib engine`) avoids the bug entirely: under KVM the guest's TSC and its
+clock both count host sleep. The broker runs on runc and needs nothing.
+
+**DEAD ENDS:**
+- `docker pause` with no park wait (tried 2026-11-14, still froze). The suspend followed within
+  ms, the updater was still active, and Sentry timer or netstack goroutines read the clock first.
+- SIGSTOP or a cgroup freeze. gVisor's recalibration is frozen too, so the race is unchanged;
+  systemd already freezes `user.slice`.
+- Restarting a stuck box (loses progress).
+- Pinning gVisor or switching platform (the clamp is in every version and on every platform).
+
 ## Diagnosing an incident
 
 Run on the **host** — the box sees no journal. Each tool writes one report to the repo root

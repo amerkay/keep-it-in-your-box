@@ -631,3 +631,39 @@ else
     pass "every container id goes through box_uid/box_gid (rootless-safe)"
 fi
 unset _bare_ids _f _hits
+
+# sleep-pause.sh: a box left running across a host sleep froze every timeout inside it for as long
+# as the host slept (gVisor clock floor, sleep-guard.md). Replays logind's two signals through
+# stubs: the box must be paused, stay paused for the park wait while the delay lock is held, then
+# unpause on wake — under a lock the sleep guard never mistakes for a working session.
+_sp="$(mktemp -d)"
+cat >"$_sp/docker" <<STUB
+#!/bin/sh
+case "\$1" in
+    inspect) cat "$_sp/state" 2>/dev/null || echo false ;;
+    pause) echo pause >>"$_sp/log" && echo true >"$_sp/state" ;;
+    unpause) echo unpause >>"$_sp/log" && echo false >"$_sp/state" ;;
+esac
+STUB
+cat >"$_sp/gdbus" <<'STUB'
+#!/bin/sh
+sig=/org/freedesktop/login1:\ org.freedesktop.login1.Manager.PrepareForSleep
+sleep 0.3 && echo "$sig (true,)" && sleep 0.3 && echo "$sig (false,)" && exec sleep 5
+STUB
+printf '#!/bin/sh\necho "$*" >>"%s/inhibit"\ntrap "echo released >>%s/log; exit 0" TERM\nsleep 30 & wait\n' \
+    "$_sp" "$_sp" >"$_sp/systemd-inhibit"
+chmod +x "$_sp/docker" "$_sp/gdbus" "$_sp/systemd-inhibit"
+PATH="$_sp:$PATH" SLEEP_PAUSE_PARK=0.5 "$KIB_ROOT/host/sleep-pause.sh" kib-test &
+_sp_pid=$!
+sleep 2
+kill "$_sp_pid" 2>/dev/null
+wait "$_sp_pid" 2>/dev/null
+is "sleep-pause: pause, release the delay lock after the park wait, unpause on wake" \
+    "pause released unpause" "$(sed -n 1,3p "$_sp/log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+if grep -q -- '--mode=delay' "$_sp/inhibit" 2>/dev/null && ! grep -q claude-code "$_sp/inhibit"; then
+    pass "sleep-pause: holds a delay lock that never reads as a working kib session"
+else
+    fail "sleep-pause: wrong inhibitor" "$(cat "$_sp/inhibit" 2>/dev/null)"
+fi
+rm -rf "$_sp"
+unset _sp _sp_pid
