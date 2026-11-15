@@ -22,9 +22,9 @@ DOCKER_VERSION=29.9.3
 BUILDX_VERSION=v0.38.2
 GVISOR_VERSION=20261102.0
 # One dentry cache per box, not per mount: each entry is a host fd (microvm.md, /proc walkers).
-GVISOR_FLAGS="--oci-seccomp --dcache=1000"
+GVISOR_FLAGS="--oci-seccomp --dcache=100"
 # Versioned, so a bump installs beside the old one; Docker reads flags only then: bump the -N too.
-GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-2"
+GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-3"
 
 # ~/.claude, then kib's own dirs, each at its own path; never ~ itself or a project, so ~/.ssh,
 # ~/.aws and every raw project stay out of the VM. A dir inside one already listed shares its mount.
