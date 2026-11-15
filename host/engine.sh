@@ -120,7 +120,7 @@ _rootful_steps() {
         "" \
         "# 3. Register it with Docker as runtime $GVISOR_RUNTIME (/etc/docker/daemon.json)." \
         "sudo $d/runsc install --runtime=$GVISOR_RUNTIME \\" \
-        "    -- --oci-seccomp" \
+        "    -- $GVISOR_FLAGS" \
         "" \
         "# 4. Let your Docker (root) read kib's redaction view: FUSE user_allow_other." \
         "grep -qx user_allow_other $FUSE_CONF \\" \

@@ -26,7 +26,8 @@ case "\$1" in
     shell)
         ls /proc/\$\$/fd >>"$_vm_dir/shell-fds"
         case "\$*" in
-            *"runsc install"*) echo "\${@: -1}" >>"$_vm_dir/runtimes" && echo gvisor >>"$_vm_dir/installs" ;;
+            *"runsc install"*) echo "\${@: -1}" >>"$_vm_dir/runtimes" && echo gvisor >>"$_vm_dir/installs"
+                case "\$*" in *--dcache=*) echo dcache >>"$_vm_dir/flags" ;; esac ;;
             *nameserver*) echo "nameserver 192.168.5.3" ;;
             *bindfs*) echo "\$*" >>"$_vm_dir/bindfs" ;;
             *only-upgrade*) echo docker >>"$_vm_dir/upgrades" ;;
@@ -59,6 +60,7 @@ _vm_t_hostonly() {
     true
 }
 
+_vm_t_rt() { echo "$GVISOR_RUNTIME"; }
 _vm_run() { ( # <PATH> <cmd…> — a fresh subshell with the units loaded, HOME and state faked
     export HOME="$_vm_dir/home" KIB_STATE_ROOT="$_vm_dir/home/.local/state/kib"
     export KIB_CONFIG="$_vm_dir/home/.keep-it-in-your-box/config" KIB_NODE_CACHE="$_vm_dir/node"
@@ -92,6 +94,7 @@ case "$(cat "$_vm_dir/runtimes")" in
     kib-gvisor-*) pass "the runtime is named for its pin, so a bump installs beside the old one" ;;
     *) fail "unexpected gVisor runtime name" "$(cat "$_vm_dir/runtimes")" ;;
 esac
+is "the VM's runsc install carries GVISOR_FLAGS" dcache "$(cat "$_vm_dir/flags" 2>/dev/null)"
 is "Linux: no bindfs, virtiofsd passes the real owners" "no" \
     "$([ -e "$_vm_dir/bindfs" ] && echo yes || echo no)"
 _vm_t_owners() { KIB_OS=darwin && vm_up >/dev/null; }
@@ -146,7 +149,7 @@ case "$(_vm_run /usr/bin:/bin _vm_t_linux)" in
 esac
 
 # No-VM mode: rootless Docker that already lists kib's gVisor runtime. The box is root inside.
-_vm_rt="kib-gvisor-$(sed -n 's/^GVISOR_VERSION=//p' "$KIB_ROOT/host/vm.sh")"
+_vm_rt="$(_vm_run "$PATH" _vm_t_rt | tail -1)"
 mkdir -p "$_vm_dir/rl" "$_vm_dir/rf" "$_vm_dir/nd"
 printf '#!/bin/sh\necho "name=rootless %s"\n' "$_vm_rt" >"$_vm_dir/rl/docker"
 # Rootful: what it lists is in $_vm_dir/rf-runtimes. A fake sudo records any call: kib never may.
@@ -183,7 +186,7 @@ _vm_t_rootful() { KIB_OS=linux && KIB_CFG_VM=off && FUSE_CONF="$_vm_dir/fuse.con
     && echo "returned $(engine_rootful && echo rootful) $(box_uid)"; }
 case "$(_vm_run "$_vm_dir/rf:$PATH" _vm_t_rootful)" in
     *returned*) fail "rootful Docker without gVisor ran a box" ;;
-    *"kib never runs"*"sudo /opt/kib-gvisor/"*"runsc install --runtime=$_vm_rt"*"sudo systemctl reload docker"*)
+    *"kib never runs"*"sudo /opt/kib-gvisor/"*"runsc install --runtime=$_vm_rt"*"--dcache="*"sudo systemctl reload docker"*)
         pass "rootful Docker without gVisor: the sudo steps, then stop"
         ;;
     *) fail "rootful Docker without gVisor: no usable steps" ;;

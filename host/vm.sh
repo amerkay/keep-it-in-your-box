@@ -7,7 +7,7 @@
 #
 # Reads:  KIB_CONFIG KIB_STATE_ROOT KIB_ROOT HOME LIMA_VM_TYPE LIMA_MOUNT_TYPE KIB_NODE_CACHE
 # Writes: DOCKER_HOST DOCKER_CONFIG (exported) _KIB_ENGINE_VM KIB_HOST_GATEWAY VM_MOUNTS VM_WANT
-#         PATH GVISOR_RUNTIME
+#         PATH GVISOR_RUNTIME GVISOR_FLAGS
 # shellcheck disable=SC2034
 
 KIB_VM_NAME="kib-vm"
@@ -21,8 +21,10 @@ LIMA_VERSION=2.2.1
 DOCKER_VERSION=29.9.3
 BUILDX_VERSION=v0.38.2
 GVISOR_VERSION=20261102.0
-# Versioned, so a pin bump installs beside the old one and no running box loses its runtime.
-GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION"
+# One dentry cache per box, not per mount: each entry is a host fd (microvm.md, /proc walkers).
+GVISOR_FLAGS="--oci-seccomp --dcache=1000"
+# Versioned, so a bump installs beside the old one; Docker reads flags only then: bump the -N too.
+GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-2"
 
 # ~/.claude, then kib's own dirs, each at its own path; never ~ itself or a project, so ~/.ssh,
 # ~/.aws and every raw project stay out of the VM. A dir inside one already listed shares its mount.
@@ -186,16 +188,20 @@ _vm_gvisor() {
     sha="$(_gvisor_sha)"
     echo "🛡️  kib: installing gVisor $GVISOR_VERSION into its VM (one time)…" >&2
     # The VM has no bzip2; python3 unpacks it. No && chains: set -e stops at the first failure.
+    # A runsc that runs serves live boxes' old runtime: re-register it, never replace it.
     # shellcheck disable=SC2016 # the VM's shell expands them
     vm_root sh -c 'set -e
         d=/opt/kib-gvisor/$1
-        rm -rf "$d" && mkdir -p "$d" && cd "$d"
-        curl -fsSLO "https://storage.googleapis.com/gvisor/releases/release/$1/$(uname -m)/gvisor.tar.bz2"
-        echo "$2  gvisor.tar.bz2" | sha512sum -c --quiet
-        python3 -c "import tarfile; tarfile.open(\"gvisor.tar.bz2\").extractall(filter=\"data\")"
-        rm gvisor.tar.bz2
-        ./runsc install --runtime="$3" -- --oci-seccomp
-        systemctl reload docker' _ "$GVISOR_VERSION" "$sha" "$GVISOR_RUNTIME" >"$log" 2>&1 || {
+        if ! "$d/runsc" --version >/dev/null 2>&1; then
+            rm -rf "$d" && mkdir -p "$d" && cd "$d"
+            curl -fsSLO "https://storage.googleapis.com/gvisor/releases/release/$1/$(uname -m)/gvisor.tar.bz2"
+            echo "$2  gvisor.tar.bz2" | sha512sum -c --quiet
+            python3 -c "import tarfile; tarfile.open(\"gvisor.tar.bz2\").extractall(filter=\"data\")"
+            rm gvisor.tar.bz2
+        fi
+        cd "$d"
+        ./runsc install --runtime="$4" -- $3
+        systemctl reload docker' _ "$GVISOR_VERSION" "$sha" "$GVISOR_FLAGS" "$GVISOR_RUNTIME" >"$log" 2>&1 || {
         tail -n 20 "$log" >&2
         die "could not install gVisor into the VM (full log: $log)."
     }
@@ -351,10 +357,12 @@ _rootless_gvisor() {
     case "$a" in [yY]*) ;; *) die "gVisor is not set up for rootless Docker." \
         "To pick another way to run boxes: kib engine" ;; esac
     mkdir -p "$GVISOR_HOST_DIR" "${cfg%/*}"
-    if ! curl -fsSL -o "$tgz" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_VERSION/$(uname -m)/gvisor.tar.bz2" \
-        || [ "$(sha512_file "$tgz")" != "$(_gvisor_sha)" ] || ! tar -xjf "$tgz" -C "$GVISOR_HOST_DIR" \
+    # shellcheck disable=SC2086 # GVISOR_FLAGS is a word list
+    if ! { "$GVISOR_HOST_DIR/runsc" --version >/dev/null 2>&1 || { curl -fsSL -o "$tgz" \
+        "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_VERSION/$(uname -m)/gvisor.tar.bz2" \
+        && [ "$(sha512_file "$tgz")" = "$(_gvisor_sha)" ] && tar -xjf "$tgz" -C "$GVISOR_HOST_DIR"; }; } \
         || ! "$GVISOR_HOST_DIR/runsc" install --config_file="$cfg" --runtime="$GVISOR_RUNTIME" \
-            -- --oci-seccomp --ignore-cgroups >/dev/null; then
+            -- $GVISOR_FLAGS --ignore-cgroups >/dev/null; then
         die "could not install gVisor $GVISOR_VERSION for rootless Docker."
     fi
     rm -f "$tgz"
