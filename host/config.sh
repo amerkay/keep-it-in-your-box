@@ -116,25 +116,31 @@ _claude_md_base() { echo "${SESSION_BASE%/*}/CLAUDE.md.base"; } # beside the ses
 
 # The way back out, and the reason `#` memory written in a box is not lost: without it the session
 # copy is silently clobbered by the next cold start's re-copy. A three-way check against the copy
-# staged in: an untouched session copy is dropped, a host edit is never reverted, and only an
-# edit on both sides is a conflict. (mtimes cried conflict on every host edit.)
+# staged in: an untouched session copy is dropped, a host edit is never reverted, and an edit on
+# both sides is merged by `git merge-file`. (mtimes cried conflict on every host edit.)
 # Prose, so there is nothing to vet; but it loads in every project and in a host `claude`, so say
 # so. Write-if-present, like merge-out-json: an in-box delete never deletes canonical.
 merge_out_user_claude_md() {
-    local src="$SESSION_BASE/CLAUDE.md" dst="$CLAUDE_HOME/CLAUDE.md"
+    local src="$SESSION_BASE/CLAUDE.md" dst="$CLAUDE_HOME/CLAUDE.md" base kept
+    base="$(_claude_md_base)"
     [ -f "$src" ] || return 0
     cmp -s "$src" "$dst" 2>/dev/null && return 0
-    cmp -s "$src" "$(_claude_md_base)" 2>/dev/null && return 0 # the session never edited it
-    if [ -f "$dst" ] && ! cmp -s "$dst" "$(_claude_md_base)" 2>/dev/null; then
-        # shellcheck disable=SC2088  # the tilde is prose for the user, not a path we open
-        warn "~/.claude/CLAUDE.md was edited both on the host and in this session, so this" \
-            "session's edit was NOT folded back. The session copy is kept at $src."
-        return 0
+    cmp -s "$src" "$base" 2>/dev/null && return 0 # the session never edited it
+    if [ -f "$dst" ] && ! cmp -s "$dst" "$base" 2>/dev/null; then
+        # A clash is parked outside the session dir: the next cold start re-copies over it.
+        if ! (umask 077 && git merge-file -p "$dst" "$base" "$src" >"$dst.kib.tmp") 2>/dev/null; then
+            kept="${SESSION_BASE%/*}/CLAUDE.md.unmerged-$(date +%Y%m%d-%H%M%S)"
+            rm -f "$dst.kib.tmp"
+            cp "$src" "$kept"
+            # shellcheck disable=SC2088  # the tilde is prose for the user, not a path we open
+            warn "~/.claude/CLAUDE.md was edited both on the host and in this session and the" \
+                "edits clash, so this session's edit was NOT folded back. It is kept at $kept."
+            return 0
+        fi
+    else
+        (umask 077 && cp "$src" "$dst.kib.tmp") || rm -f "$dst.kib.tmp"
     fi
-    if (
-        umask 077
-        cp "$src" "$dst.kib.tmp"
-    ) && mv -f "$dst.kib.tmp" "$dst"; then
+    if [ -f "$dst.kib.tmp" ] && mv -f "$dst.kib.tmp" "$dst"; then
         echo "ℹ️  kib: this session edited ~/.claude/CLAUDE.md — folded back into your user" \
             "memory, where every project and a host claude will load it." >&2
     else

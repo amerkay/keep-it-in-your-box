@@ -74,8 +74,8 @@ t_vet_open_trees() {
 
 t_vet_open_trees
 
-# `#` memory written in a box used to be clobbered by the next cold start's re-copy. Newest wins:
-# a host edit made during the session must never be reverted by a staged copy the box never wrote.
+# `#` memory written in a box used to be clobbered by the next cold start's re-copy. A host edit
+# made during the session must never be reverted by a staged copy the box never wrote.
 t_user_memory_roundtrip() {
     _a_fixture
     printf 'canonical\n' >"$CLAUDE_HOME/CLAUDE.md"
@@ -94,13 +94,25 @@ t_user_memory_roundtrip() {
     printf 'host wins\n' >"$CLAUDE_HOME/CLAUDE.md"
     is "user memory: a host-only edit is kept, with no conflict warning" "host wins" \
         "$(merge_out_user_claude_md 2>&1)$(cat "$CLAUDE_HOME/CLAUDE.md")"
-    # Both sides edited: canonical still stands, and the session copy is named.
+    # Both sides edited, apart: both survive.
+    printf 'a\nb\nc\nd\n' >"$CLAUDE_HOME/CLAUDE.md"
+    place_user_claude_md
+    printf 'A\nb\nc\nd\n' >"$CLAUDE_HOME/CLAUDE.md"
+    printf 'a\nb\nc\nD\n' >"$SESSION_BASE/CLAUDE.md"
+    merge_out_user_claude_md >/dev/null 2>&1
+    is "user memory: edits on both sides, apart, are merged" "A b c D" \
+        "$(tr '\n' ' ' <"$CLAUDE_HOME/CLAUDE.md" | sed 's/ $//')"
+    # Both sides edited the same line: the host's stands, the box's outlives the next cold start.
+    place_user_claude_md
+    printf 'host wins\n' >"$CLAUDE_HOME/CLAUDE.md"
     printf 'edited in the box\n' >"$SESSION_BASE/CLAUDE.md"
     case "$(merge_out_user_claude_md 2>&1)$(cat "$CLAUDE_HOME/CLAUDE.md")" in
-        *"edited both on the host and in this session"*"host wins") pass \
-            "user memory: an edit on both sides keeps the host's and names the session copy" ;;
-        *) fail "a two-sided CLAUDE.md edit was mishandled" "$(cat "$CLAUDE_HOME/CLAUDE.md")" ;;
+        *"edits clash"*"host wins") pass "user memory: a clash keeps the host's edit" ;;
+        *) fail "a clashing CLAUDE.md edit was mishandled" "$(cat "$CLAUDE_HOME/CLAUDE.md")" ;;
     esac
+    place_user_claude_md
+    is "user memory: a clashing box edit survives the next cold start" "edited in the box" \
+        "$(cat "${SESSION_BASE%/*}"/CLAUDE.md.unmerged-*)"
 
     # Write-if-present: an in-box delete must never delete the user's memory.
     rm -f "$SESSION_BASE/CLAUDE.md"
