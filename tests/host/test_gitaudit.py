@@ -474,3 +474,15 @@ def test_a_back_dated_committed_hook_is_still_caught(git_repo: Callable[..., Pat
     assert gitaudit._dirty(str(repo), gitaudit.CONFIG_PATHSPECS) == [], "git sees it as clean"
     findings = gitaudit.audit(str(repo), str(stamp))
     assert any("sneaky.sh" in line for line in findings.project), findings.project
+
+
+def test_an_executable_claude_hook_in_a_sub_repo_is_not_a_git_hook(
+    git_repo: Callable[..., Path],
+) -> None:
+    top = git_repo("top")
+    nested_hooks(top / "sub")
+    hook = top / "sub" / ".claude" / "hooks" / "format.sh"
+    hook.parent.mkdir(parents=True)
+    hook.write_text("#!/bin/sh\n")
+    hook.chmod(0o755)
+    assert gitaudit.audit_nested_hooks(str(top)) == []

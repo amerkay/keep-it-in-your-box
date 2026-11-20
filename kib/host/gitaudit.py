@@ -100,6 +100,10 @@ def audit_git_config(top: str) -> list[str]:
     return dangerous.git_listing_lines(_git(["config", "--local", "--list", "--includes"], top))
 
 
+def _is_gitdir(path: str) -> bool:
+    return all(os.path.exists(os.path.join(path, m)) for m in GITDIR_MARKERS)
+
+
 def audit_nested_gitdirs(top: str) -> list[str]:
     """Dangerous config in git dirs the top-level scope never sees.
 
@@ -110,7 +114,7 @@ def audit_nested_gitdirs(top: str) -> list[str]:
     bad: list[str] = []
     for dirpath, dirnames, _ in os.walk(top):
         dirnames[:] = [d for d in dirnames if d not in PRUNE_DIRS]
-        if not all(os.path.exists(os.path.join(dirpath, m)) for m in GITDIR_MARKERS):
+        if not _is_gitdir(dirpath):
             continue
         # Inside a git dir only nested git dirs matter; objects/ alone is thousands of
         # directories and none of them can hold a config.
@@ -142,7 +146,8 @@ def audit_nested_hooks(top: str) -> list[str]:
             if os.path.dirname(dirpath) == top:
                 dirnames[:] = [d for d in dirnames if d != "hooks"]
             continue
-        if os.path.basename(dirpath) != "hooks":
+        # Only a git dir's hooks fire from git; `.claude/hooks` is a project tree (warn-class).
+        if os.path.basename(dirpath) != "hooks" or not _is_gitdir(os.path.dirname(dirpath)):
             continue
         for name in filenames:
             path = os.path.join(dirpath, name)
