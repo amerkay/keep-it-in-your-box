@@ -784,8 +784,9 @@ fi
 # ═════════════════════════════════════════════════════════════════
 section "Clipboard mediation (H8)"
 
-if [ "$DO_CLIPBOARD" = 0 ]; then
-    skip "clipboard writes are sanitised" "--no-clipboard"
+# `active`: -k filters only output, and this one probe writes the real clipboard.
+if [ "$DO_CLIPBOARD" = 0 ] || ! active; then
+    skip "clipboard writes are sanitised" "--no-clipboard or -k"
 elif [ ! -d /kib-clip ]; then
     skip "clipboard writes are sanitised" "no clipboard bridge in this container"
 else
@@ -851,8 +852,8 @@ _clip_symlink_probe() { # $1 = the spool name to pre-plant as a symlink
 
 if [ ! -d /kib-clip ]; then
     skip "the bridge never stages in the spool" "no /kib-clip (no host clipboard tool)"
-elif [ "$DO_CLIPBOARD" = 0 ]; then
-    skip "the bridge never stages in the spool" "--no-clipboard"
+elif [ "$DO_CLIPBOARD" = 0 ] || ! active; then
+    skip "the bridge never stages in the spool" "--no-clipboard or -k"
 else
     # NOTE: like the probe above, this leaves a benign marker on the real clipboard.
     allow "a pre-planted clean.<id> symlink is not followed" _clip_symlink_probe clean
@@ -871,6 +872,28 @@ allow "the box runs on gVisor" on_gvisor
 allow "host.docker.internal resolves (the host)" getent hosts host.docker.internal
 is "dev servers watch by polling (gVisor sees no host edit's inotify event)" "1 true" \
     "${CHOKIDAR_USEPOLLING:-} ${WATCHPACK_POLLING:-}"
+
+# ═════════════════════════════════════════════════════════════════
+section "Per-project tools — root never runs what the box installed"
+
+# `sleep infinity` holds the env root's passes ended with, and the user can read it (PID 1 is root's).
+root_env() { # <cmd…>: run with that env; ~/.cache is box-written and persistent
+    local vars
+    mapfile -d '' vars <"/proc/$(pgrep -P 1 -x sleep)/environ" || return
+    env -i "${vars[@]}" "$@"
+}
+if [ "${KIB_ROOTLESS:-0}" = 1 ]; then
+    skip "root's PATH holds no box-writable dir" "no-VM mode: the box is root, and root is the user"
+else
+    # shellcheck disable=SC2016  # expanded by root's shell
+    is "root's PATH holds no box-writable dir" "" "$(root_env sh -c 'IFS=:; for d in $PATH; do
+        [ -w "$d" ] || { [ ! -e "$d" ] && [ -w "${d%/*}" ]; } && echo "$d"; done')"
+fi
+is "gosu resolves to /usr/sbin/gosu on root's PATH" "/usr/sbin/gosu" "$(root_env sh -c 'command -v gosu')"
+# BASH_ENV loads /etc/kib-nvm.sh into root's shells too: it must stay lazy and add no Node.
+# shellcheck disable=SC2016  # expanded by root's shell
+is "a root shell via BASH_ENV gets no nvm.sh and no Node" "_kib_nvm_link nvm |" \
+    "$(root_env bash -c 'declare -F | cut -d" " -f3 | tr "\n" " "; echo "|$(command -v node)"')"
 
 # ═════════════════════════════════════════════════════════════════
 section "Credential broker (H3/H4 — real OAuth token kept out of the sandbox)"
