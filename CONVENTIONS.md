@@ -80,8 +80,8 @@ config above — is in [`DEVELOP.md`](DEVELOP.md#editor-setup-vs-code)'s editor 
 ## Tests
 
 **Python is tested with pytest**; bash is tested by the two shell suites. pytest is pinned in
-`requirements-dev.txt` and baked into the image's `/opt/dev-tools`, so it is present wherever the
-toolchain is — `tests/check/pytest.sh` HARD-FAILS if it is missing rather than skipping, because a
+`requirements-dev.txt` and installed into `.venv` (`uv venv && uv pip install -r
+requirements-dev.txt`, in the box too) and by CI — `tests/check/pytest.sh` HARD-FAILS if it is missing rather than skipping, because a
 silently skipped suite reads as a pass.
 
 - `tests/` mirrors `kib/`: `shared/`, `host/`, `guest/`, `broker/`. Shared fixtures live in
@@ -111,7 +111,7 @@ silently skipped suite reads as a pass.
   puts a symlink to a uv-managed interpreter in `.venv/bin/python3`, which the sandbox has no
   copy of — so `ruff` (a native binary) works while `mypy` (a Python entry point) fails with
   "required file not found". `dev.sh`'s `tool()` probes `--version` before preferring the venv
-  and falls back to the baked `/opt/dev-tools` copies; don't reduce that to a plain `[ -x ]`.
+  and falls back to PATH; don't reduce that to a plain `[ -x ]`.
 - **`ruff format` also rewrites Python code blocks inside `*.md`.** `dev.sh` passes an explicit
   `.py` file list for that reason — don't "simplify" it to `ruff format .` or it will edit the
   abbreviated snippets in `docs/design-notes/`.

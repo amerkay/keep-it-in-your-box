@@ -1,5 +1,5 @@
 # Python dev tools, exact pins so VSCode, the container and a host CLI agree.
-# Installed into /opt/dev-tools in the image (Dockerfile) and into .venv on a host.
+# Installed into .venv: uv venv && uv pip install -r requirements-dev.txt (box and host alike).
 # The shell tools are pinned binaries, not pip packages — see Dockerfile / CI:
 #   shfmt v3.13.1, shellcheck v0.10.0
 ruff==0.16.0
