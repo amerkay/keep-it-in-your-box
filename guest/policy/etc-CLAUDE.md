@@ -2,10 +2,7 @@
 
 ## The box
 
-- Docker container on gVisor, in a VM: no `docker` binary or socket, no host processes.
-  Non-root with **no `sudo`**. Nothing installed outside the project tree or
-  `$CLAUDE_CONFIG_DIR` survives — the container is recreated once the last session for this
-  project exits.
+- Docker container on gVisor, in a VM: no `docker` binary or socket, no host processes. **No `sudo`, no `apt`.** Nothing outside the project tree, `~/.cache` and `$CLAUDE_CONFIG_DIR` survives: the container is recreated once the last session for this project exits.
 - `HOME` is `/home/hostuser`, but the project is at its **host** path, outside `$HOME`. Writes
   there land on the host for real, at once. `node_modules`, `.pnpm-store`, `.venv`, `venv`,
   `target`, `.next`, `.nuxt`, `.turbo` and `.terraform` (any depth) are this box's own volumes,
@@ -15,10 +12,10 @@
 - **A host edit raises no file-watch event in here**, so dev servers watch by polling
   (`CHOKIDAR_USEPOLLING`, `WATCHPACK_POLLING` are set). A watcher that ignores both misses the
   user's edits: turn polling on in its own config.
-- `~/.cache` is this project's package cache (pnpm store, npm, uv, pip, …) and outlives the
-  container, so reinstalls are fast. Never point a repo's config at a cache inside the project
+- `~/.cache` is this project's package cache and tool store (pnpm store, npm, uv, nvm, pixi, …)
+  and outlives the container, so reinstalls are fast. Never point a repo's config at a cache inside the project
   (`store-dir`, `cache-dir`): it would land on the host, built for the wrong OS.
-- Host-side work (docker, `kib`, systemd, package installs) is the user's to run in a **host
+- Host-side work (docker, `kib`, systemd, host packages) is the user's to run in a **host
   terminal**. `!` runs in *this container* and never reaches the host. Hand them a fenced block
   they can paste whole: no `!`, no `$` prompts, real paths, each command short and on its own
   line (or joined with `&&` / a trailing `\`).
@@ -136,14 +133,17 @@ verbatim, including what you were attempting.** Do not retry via another path, a
 another config scope (`--global`, `--system`), or by asking the user to disable the guard. A
 legitimate need is a conversation, not a workaround.
 
-## Node versions
+## Installing tools and services
 
-- **`nvm use 20` works here and sticks** for the rest of this terminal's session, including your
-  later tool calls — unlike nvm elsewhere. `nvm ls` lists what is cached, `nvm use system` returns
-  to the launch default. The matching `pnpm` comes with each version, so never `npm i -g pnpm`.
-- **Not cached? `nvm install` fails `EROFS` by design** — the cache is shared by every project.
-  Ask the user to run, in a **host terminal**: `kib --node-version=20` (a comma list for a repo
-  needing two, `18,20`). Fetched once per machine, then remembered for this project.
+- **Only the basics are preinstalled** (git, gh, curl, jq, ripgrep, python3, uv, nvm, pixi). Install what the project needs yourself: it lands in this project's `~/.cache`, persists across containers, never touches the host, and no other project sees it.
+- **Node:** `nvm install` (reads `.nvmrc`) or `nvm install 22`. The last one installed is this project's default in every later session; `nvm alias default 20` changes it. `nvm use 20` sticks for this terminal, including your later tool calls. pnpm/yarn: `npm i -g pnpm@<version from packageManager>`, once per Node version. A fresh project has no Node, so an `npx` MCP fails until `nvm install`; `/mcp` then reconnects it.
+- **Python:** `uv python install` (reads `.python-version`), `uv venv`, `uv pip install`, `uvx <tool>`. There is no `pip` and no `python3 -m venv`.
+- **Services and system tools:** `pixi global install <pkg>` from conda-forge (`pixi search <name>`): `postgresql`, `redis-server`, `mysql-server`, … Compilers: `pixi global install gxx make`.
+- **Browser:** `npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/chrome`, then `/mcp` reconnects the browser tools.
+- **A `compose.yaml`:** no Docker in here, and none can be added. Install the same services at the same versions with pixi, bind them to `127.0.0.1`, keep their data under `~/.cache/<service>`. If the app's `.env` points at compose hostnames (`db`, `redis`), ask the user to change them.
+- Services do not survive a new container: start them each session, stop them when done.
+- If `id -u` is 0, native Postgres refuses to start: `npx @electric-sql/pglite-socket --db ~/.cache/pglite` speaks its protocol (one connection at a time). `tar` may also report it cannot change owners or modes; the files still extract.
+- Never install into the project tree (`pixi init`, `.pixi/`, a repo-local store): it lands on the host, built for the wrong OS.
 
 ## Reaching a dev server from the host browser
 
@@ -163,8 +163,7 @@ legitimate need is a conversation, not a workaround.
 write, and the path is the whole message** — the reason is logged on the host where you cannot
 see it, so do not speculate about the cause beyond the rules above. If the mode and owner allow
 the write (`ls -l`), it is kib refusing; otherwise it is an ordinary permission problem.
-`EROFS` is a read-only mount — under `~/.nvm/versions/node/` that is the shared Node cache
-above. **`EMFILE` naming a project path is not automatically your code's**: `ulimit -n` in here
+`EROFS` is a read-only mount. **`EMFILE` naming a project path is not automatically your code's**: `ulimit -n` in here
 reports the limit Node raised for itself and says nothing about `fs.inotify.max_user_instances`
 (256, not raisable without root), which is container-global. Say so before you refactor around
 it.

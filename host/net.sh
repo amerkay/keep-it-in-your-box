@@ -21,9 +21,9 @@
 # failure looks exactly like a broken dev server. (docs/design-notes/container-lifecycle.md)
 KIB_PUBLISH_CONF="${KIB_PUBLISH_CONF:-${KIB_CONFIG%/*}/published-ports}"
 
-# READ ONLY — the pin is written by publish_ports_confirm, once the container is actually up.
-# Same lesson as node_versions_remember: pinning a port that docker refused (already in use on the
-# host) would make every later launch retry it and die.
+# READ ONLY — the pin is written by publish_ports_confirm, once the container is actually up:
+# pinning a port that docker refused (already in use on the host) would make every later launch
+# retry it and die.
 publish_ports_resolve() {
     if [ -n "${PUBLISH_LIST:-}" ]; then
         PUBLISH_PINNED=1

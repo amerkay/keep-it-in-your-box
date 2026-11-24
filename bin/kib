@@ -32,10 +32,6 @@ kib — run Claude Code in a Docker sandbox, one container per project.
   kib help                    this table
 
 Flags (before the verb):
-  --node-version=NN[,NN…]     run this terminal on Node NN, fetched once per machine and cached.
-                              A list caches every one and runs on the first (monorepos), so
-                              `nvm use` reaches the others instantly inside the session.
-                              Remembered per project; =system goes back to the built-in Node.
   --publish=PORT[,PORT…]      reach a dev server in the box at http://127.0.0.1:PORT (that host
                               only — never the LAN). Bind the server to 0.0.0.0 in there.
                               Remembered per project; =none stops publishing. Ports are fixed
@@ -49,19 +45,11 @@ USAGE
 # ── Pre-verb flags ───────────────────────────────────────────────
 # Stripped BEFORE the verb table, which rejects any unknown first token. No `die` yet either:
 # host/_load.sh is sourced much further down, so errors here use the bare printf+exit shape the
-# unknown-verb arm uses. The value is shape-checked in the guest (resolve_node_version), which
-# owns the list of what is actually baked; the launcher only needs it to not be a verb.
+# unknown-verb arm uses.
 #
-# Takes a LIST — `--node-version=18,20`, or the flag repeated. Every version named is cached;
-# the FIRST is the one this terminal's PATH resolves to. That is what a monorepo with packages
-# on two lines needs: both fetched, both instantly reachable by `nvm use` inside the session,
-# one of them the default.
-#
-# --publish takes a list the same way; its value is shape-checked in host/net.sh, which owns what
-# a port is. Neither flag may reach the verb table, or a flag typo would be reported as a bad verb
-# and the real one never seen.
-# shellcheck disable=SC2034  # read by host/node.sh (ensure_node_cached)
-NODE_VERSION_LIST="${KIB_NODE_VERSION:-}"
+# --publish takes a list — `--publish=3000,5173`, or the flag repeated; its value is shape-checked
+# in host/net.sh, which owns what a port is. No flag may reach the verb table, or a flag typo
+# would be reported as a bad verb and the real one never seen.
 # shellcheck disable=SC2034  # read by host/net.sh (publish_ports_resolve)
 PUBLISH_LIST="${KIB_PUBLISH:-}"
 
@@ -70,16 +58,17 @@ _flag_needs_value() { # <flag> <example>  — no `die` yet: host/_load.sh is sou
     exit 2
 }
 
+_node_version_gone() { # <how it was set>: removed, not refused, so the launch goes on
+    echo "⚠️  kib: $1 is gone; run \`nvm install\` in the session." >&2
+}
+[ -z "${KIB_NODE_VERSION:-}" ] || _node_version_gone KIB_NODE_VERSION
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        --node-version=*)
-            NODE_VERSION_LIST="${NODE_VERSION_LIST:+$NODE_VERSION_LIST }${1#*=}"
+        --node-version=* | --node-version)
+            _node_version_gone --node-version
+            [ "$1" != --node-version ] || [ $# -lt 2 ] || shift
             shift
-            ;;
-        --node-version)
-            [ $# -ge 2 ] || _flag_needs_value --node-version --node-version=20
-            NODE_VERSION_LIST="${NODE_VERSION_LIST:+$NODE_VERSION_LIST }$2"
-            shift 2
             ;;
         --publish=*)
             PUBLISH_LIST="${PUBLISH_LIST:+$PUBLISH_LIST }${1#*=}"
@@ -93,11 +82,8 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
-# Commas are just another separator, so 18,20 and "18 20" mean the same thing.
-NODE_VERSION_LIST="$(printf '%s' "$NODE_VERSION_LIST" | tr ',' ' ')"
+# Commas are just another separator, so 3000,5173 and "3000 5173" mean the same thing.
 PUBLISH_LIST="$(printf '%s' "$PUBLISH_LIST" | tr ',' ' ')"
-# shellcheck disable=SC2034  # read by host/lifecycle.sh (kib_run_session); first wins
-NODE_VERSION="${NODE_VERSION_LIST%% *}"
 
 # ── Verb ─────────────────────────────────────────────────────────
 if [ $# -gt 0 ]; then
@@ -247,16 +233,10 @@ ensure_claude_home
 preflight_platform # darwin: engine/perl/bind-mount checks; linux: no-op
 build_image_if_missing
 check_for_updates
+retire_node_cache
 
-# --node-version: remember it for this project (or apply what was remembered), then fetch into
-# the user-level cache if this machine has not seen it. After build_image_if_missing, because the
-# fetch runs a sterile container from that image.
-node_versions_resolve
-ensure_node_cached
-node_versions_remember # only after the fetch worked — a failed one must not pin the project
-
-# --publish: same shape, and pinned by publish_ports_confirm below for the same reason — a port
-# docker refused (already in use on the host) must not be remembered.
+# --publish: pinned by publish_ports_confirm below, never here — a port docker refused (already
+# in use on the host) must not be remembered.
 publish_ports_resolve
 
 kib_identity

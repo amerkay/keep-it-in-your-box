@@ -79,8 +79,8 @@ KIB_VIEW="$KIB_HOST_ONLY/kib-view"
 
 # ── Per-project sticky tables ────────────────────────────────────
 # One `<project path>=<value>` line per project in a flat file, last wins. Beside the host config
-# and NEVER in the project: a box-writable table here would let a session choose the next
-# session's interpreter, or open a host port for it. Used by host/node.sh and host/net.sh.
+# and NEVER in the project: a box-writable table here would let a session open a host port for
+# itself. Used by host/net.sh.
 sticky_get() { # <table file> <key>
     [ -f "$1" ] || return 0
     local line found=""

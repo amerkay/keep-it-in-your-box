@@ -63,7 +63,7 @@ _vm_t_hostonly() {
 _vm_t_rt() { echo "$GVISOR_RUNTIME"; }
 _vm_run() { ( # <PATH> <cmd…> — a fresh subshell with the units loaded, HOME and state faked
     export HOME="$_vm_dir/home" KIB_STATE_ROOT="$_vm_dir/home/.local/state/kib"
-    export KIB_CONFIG="$_vm_dir/home/.keep-it-in-your-box/config" KIB_NODE_CACHE="$_vm_dir/node"
+    export KIB_CONFIG="$_vm_dir/home/.keep-it-in-your-box/config"
     PATH="$1"
     unset KIB_PORTABLE_SOURCED # a fresh load, as bin/kib does
     shift
@@ -76,7 +76,7 @@ _vm_run() { ( # <PATH> <cmd…> — a fresh subshell with the units loaded, HOME
 is "an inherited _KIB_ENGINE_VM=1 is ignored" "native" "$(_KIB_ENGINE_VM=1 _vm_run "$PATH" _vm_t_engine)"
 _vm_h="$_vm_dir/home"
 is "the VM never mounts ~: ~/.claude, kib's own dirs, its checkout read-only" \
-    "--mount-only $_vm_h/.claude:w --mount-only $_vm_h/.local/state/kib:w --mount-only $_vm_dir/node:w --mount-only $KIB_ROOT" \
+    "--mount-only $_vm_h/.claude:w --mount-only $_vm_h/.local/state/kib:w --mount-only $KIB_ROOT" \
     "$(_vm_run "$PATH" _vm_t_mounts | tr '\n' ' ' | sed 's/ $//')"
 is "the view's binary and rules are outside every VM share: VM root cannot swap them" "" \
     "$(_vm_run "$PATH" _vm_t_hostonly)"

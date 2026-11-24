@@ -17,36 +17,25 @@ COPY --from=view-build /kib-view /
 
 FROM debian:trixie
 
-# Install Node.js via NodeSource repository and all system dependencies in one layer
-ARG NODE_MAJOR=26
-# --no-install-recommends: recommends were ~a third of this layer. What a tool needs from them is
-# listed by name (ca-certificates, openssh-client, python3-dev).
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
-    && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    # Node.js from NodeSource
-    nodejs \
-    # Core development tools
-    build-essential git openssh-client wget vim nano \
+# Only the basics: languages, services and browsers are the agent's to install per project, into
+# its ~/.cache (docs/design-notes/userspace-tools.md).
+# --no-install-recommends: recommends were ~a third of this layer.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    curl ca-certificates git openssh-client wget vim nano \
     # Modern shell tools
     # (shellcheck is NOT here: it is pinned to a release binary further down, with shfmt)
     jq ripgrep fzf fd-find bat tmux \
-    # Languages and runtimes
-    python3 python3-pip python3-venv python3-dev \
-    # RS256 for the broker's OAuth service-account grant (kib/broker/oauth.py, lazily
-    # imported — kib/broker must still import on a host that has never seen this).
-    python3-cryptography \
-    # Database clients (minimal set)
-    postgresql-client sqlite3 \
+    # kib's own guest code. python3-cryptography: RS256 for the broker's OAuth service-account
+    # grant (kib/broker/oauth.py, lazily imported).
+    python3 python3-cryptography \
     # Network and system tools
     # (trixie renamed dnsutils -> bind9-dnsutils)
     netcat-openbsd telnet bind9-dnsutils iputils-ping \
-    # Media processing.
-    # rsvg-convert is the SVG rasterizer tooling expects on PATH; unlike cairosvg it renders
-    # through Pango, so a CSS font-family *list* ("ui-monospace, SFMono-Regular, monospace")
-    # resolves instead of collapsing to the default sans. cairosvg + Pillow are the
-    # library-level fallback, baked in so nothing has to build a venv per session.
-    ffmpeg librsvg2-bin python3-pil python3-cairosvg python3-cairocffi \
+    # What a per-project chrome-headless-shell links (ldd, measured): ~20 MB, so no root later.
+    libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatomic1 libatspi2.0-0t64 libdbus-1-3 \
+    libdrm2 libexpat1 libffi8 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libx11-6 libxau6 libxcb1 \
+    libxcomposite1 libxdamage1 libxdmcp6 libxext6 libxfixes3 libxi6 libxkbcommon0 libxrandr2 \
+    libxrender1 \
     fontconfig fonts-dejavu fonts-liberation \
     # Audio (PulseAudio client for voice mode)
     pulseaudio-utils libpulse0 \
@@ -55,7 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     # Clipboard support (Wayland)
     wl-clipboard \
     # Misc utilities
-    tree less file unzip zip \
+    tree less file unzip zip xz-utils \
     # Environment management
     direnv \
     # Required for Claude Code's built-in sandbox
@@ -66,14 +55,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 # rebuild rather than a full re-do of the apt layer.
 RUN echo 'eval "$(direnv hook bash)"' >> /etc/bash.bashrc
 
-# Smoke-test the layers above. Kept as its own cheap RUN on purpose: editing an
-# assertion then re-runs in seconds off the cache, instead of re-doing the whole
-# ~10-minute apt install. Each check is one an earlier build actually failed on:
-# rsvg-convert/cairosvg have both been silently absent before.
-RUN node --version && npm --version \
-    && rsvg-convert --version \
-    && python3 -c "import PIL, cairosvg; print('Pillow', PIL.__version__, '/ cairosvg', cairosvg.__version__)" \
-    && python3 -c "from cryptography.hazmat.primitives.asymmetric import padding; print('cryptography OK')"
+# Smoke-test the layer above: its own cheap RUN, so editing an assertion re-runs in seconds.
+RUN python3 -c "from cryptography.hazmat.primitives.asymmetric import padding; print('cryptography OK')"
 
 # Install packages not available in Debian repos
 RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
@@ -88,59 +71,35 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
     && mv /root/.local/bin/uv /usr/local/bin/uv \
     && mv /root/.local/bin/uvx /usr/local/bin/uvx
 
-# Install JavaScript/TypeScript development tools.
-#
-# These land in the SYSTEM prefix, which a version switch does not move — unlike npm/npx, which
-# ship inside each node tarball. Only pnpm cares (11.x needs node >=22.13 and CRASHES below),
-# so node-fetch.sh gives an older cached line its own copy; this one is ${NODE_MAJOR}'s.
-RUN npm install -g \
-    ts-node \
-    tsx \
-    yarn \
-    pnpm \
-    && npm cache clean --force
-
-
-# Mountpoint for the user-level Node cache (host/node.sh) — nothing is baked. Created empty so
-# nvm sees a valid, empty store on a machine that has cached nothing yet.
-RUN mkdir -p /opt/nvm-versions
-
-# nvm, pinned like the other release-binary tools. It is a shell function, so it comes from ONE
-# file with three readers — see the ENV BASH_ENV note below. /opt/nvm is the pristine
-# root-owned copy and can never BE $NVM_DIR (`nvm install` writes into $NVM_DIR itself), so
-# the entrypoint seeds $HOME/.nvm from it; /etc/skel cannot, because docker pre-creates $HOME.
+# nvm, pinned. /opt/nvm is root-owned and read-only; $NVM_DIR (the session's ~/.cache/nvm) holds
+# only the versions, so an NVM_VERSION bump reaches every project.
 ARG NVM_VERSION=v0.40.6
 RUN git clone --depth 1 --branch "$NVM_VERSION" https://github.com/nvm-sh/nvm.git /opt/nvm \
     && rm -rf /opt/nvm/.git \
     && bash -c '. /opt/nvm/nvm.sh && nvm --version' \
     && chmod -R a+rX /opt/nvm \
-    && printf '%s\n' \
-        'export NVM_DIR="$HOME/.nvm"' \
-        '# Lazy: nvm.sh defines 118 functions and Claude Code serialises every captured one' \
-        '# into its shell snapshot, replayed on EVERY Bash call (claude-code#31437: ~8s at 199).' \
-        '# `use` also repoints $KIB_NODE_CURRENT, the PATH symlink that makes a switch outlive' \
-        '# the command. Only `use`: NVM_BIN is unset for ls/current, which would read as system.' \
-        'nvm() {' \
-        '  unset -f nvm' \
-        '  [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"' \
-        '  nvm "$@" || return' \
-        '  [ -n "${KIB_NODE_CURRENT:-}" ] || return 0' \
-        '  case "${1:-}" in' \
-        '    use)' \
-        '      if [ -n "${NVM_BIN:-}" ]; then ln -sfn "${NVM_BIN%/bin}" "$KIB_NODE_CURRENT"' \
-        '      else rm -f "$KIB_NODE_CURRENT"; fi ;;' \
-        '  esac' \
-        '}' \
-        > /etc/kib-nvm.sh \
-    && printf '%s\n' \
-        '. /etc/kib-nvm.sh' \
-        '[ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"' \
-        >> /etc/bash.bashrc
+    && printf '%s\n' '. /etc/kib-nvm.sh' '. /opt/nvm/bash_completion' >> /etc/bash.bashrc
 
 # Three readers, one file: /etc/bash.bashrc (terminals), $BASH_ENV (a non-interactive `bash -c`)
 # and the ~/.bashrc the entrypoint drops. Only that last one reaches Claude's OWN tool calls,
 # which replay a snapshot captured from ~/.bashrc and ignore BASH_ENV entirely (measured).
 ENV BASH_ENV=/etc/kib-nvm.sh
+
+# pixi: conda-forge packages (services, compilers, system tools) without root. Pinned to the
+# sha256 its release publishes, checked here rather than fetched beside the download.
+ARG PIXI_VERSION=v0.84.2
+RUN set -eu \
+    && case "$(uname -m)" in \
+        x86_64) sum=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;; \
+        aarch64) sum=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;; \
+        *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/pixi.tar.gz \
+        "https://github.com/prefix-dev/pixi/releases/download/${PIXI_VERSION}/pixi-$(uname -m)-unknown-linux-musl.tar.gz" \
+    && echo "$sum  /tmp/pixi.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/pixi.tar.gz -C /usr/local/bin pixi \
+    && rm /tmp/pixi.tar.gz \
+    && pixi --version
 
 # Shell lint/format tools, PINNED and fail-hard.
 #
@@ -173,16 +132,8 @@ RUN set -eu \
 # Create symlinks for fd (some systems call it fdfind)
 RUN ln -sf /usr/bin/fdfind /usr/local/bin/fd
 
-# Install Playwright browsers to a shared location so any UID can use them
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
-RUN npx playwright install --with-deps chromium && \
-    chmod -R o+rx /opt/playwright-browsers && \
-    ln -s "$(find /opt/playwright-browsers -name chrome -type f | head -1)" /usr/local/bin/google-chrome-stable && \
-    ln -s /usr/local/bin/google-chrome-stable /usr/local/bin/google-chrome && \
-    rm -rf /var/lib/apt/lists/* /root/.npm
-
-# Map the monospace names CSS font stacks lead with onto a font that exists here, so a
-# cairosvg render that does pick a single family off the stack still lands on a mono face.
+# Map the monospace names CSS font stacks lead with onto a font that exists here, so a renderer
+# that picks a single family off the stack still lands on a mono face.
 RUN printf '%s\n' \
     '<?xml version="1.0"?>' \
     '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' \
@@ -200,20 +151,6 @@ RUN printf '%s\n' \
     && fc-cache -f \
     && fc-match monospace \
     && fc-match ui-monospace
-
-# Python dev tools at the versions pinned in requirements-dev.txt, so `./dev.sh lint` in a
-# session matches the host and CI exactly. Installed into their own venv because Debian marks
-# the system interpreter EXTERNALLY-MANAGED (PEP 668) — `uv pip install --system` is refused
-# there. Symlinked onto PATH and made world-readable: sessions run as the host user's UID,
-# not root. Sits above the Claude layer so a version bump keeps this cached.
-COPY requirements-dev.txt /opt/requirements-dev.txt
-RUN uv venv /opt/dev-tools \
-    && uv pip install --no-cache --python /opt/dev-tools/bin/python -r /opt/requirements-dev.txt \
-    && ln -s /opt/dev-tools/bin/ruff /usr/local/bin/ruff \
-    && ln -s /opt/dev-tools/bin/mypy /usr/local/bin/mypy \
-    && ln -s /opt/dev-tools/bin/pytest /usr/local/bin/pytest \
-    && chmod -R a+rX /opt/dev-tools \
-    && ruff --version && mypy --version && pytest --version
 
 # Mountpoint parent for the sandbox rules: kib binds guest/policy/etc-CLAUDE.md over
 # /etc/claude-code/CLAUDE.md at run time. Above the version bump so it stays cached.
@@ -235,6 +172,7 @@ RUN echo "Installing Claude Code version: ${CLAUDE_VERSION}" && \
 # The entrypoint is BAKED, not bind-mounted: it is the container's ENTRYPOINT and runs as root,
 # so a sandboxed session must not be able to edit it. Changing it needs a rebuild.
 COPY guest/entrypoint/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY guest/entrypoint/kib-nvm.sh /etc/kib-nvm.sh
 # The kib package is COPIED here as a fallback, then bind-mounted over at run time from the
 # checkout — in the SIDECARS, which are the only containers that import it (the agent's runs no
 # kib code). So editing a Python sidecar takes effect on the next container with no rebuild. The broker shim in /usr/local/bin is baked
@@ -245,6 +183,7 @@ COPY kib /usr/local/lib/kib
 COPY guest/bin/broker /usr/local/bin/
 # 755, not +x: COPY keeps the checkout's modes, and a 700 script is unreadable to the box's uid.
 RUN chmod 755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/broker \
+	&& chmod 644 /etc/kib-nvm.sh \
 	&& chmod -R a+rX /usr/local/lib/kib \
 	&& python3 -c "import sys; sys.path.insert(0, '/usr/local/lib'); import kib.broker.cli; print('kib package OK')"
 

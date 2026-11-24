@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Image existence, version lookup and the background-rebuild prompt.
+# Image existence, version lookup, the background-rebuild prompt and one-time upgrade notices.
 #
-# Reads:  KIB_ROOT IMAGE_NAME KIB_VIEW BUILD_LOCK BUILD_LOG BUILD_PID
+# Reads:  KIB_ROOT KIB_CONFIG KIB_NODE_CACHE KIB_NODE_CONF IMAGE_NAME KIB_VIEW BUILD_LOCK BUILD_LOG BUILD_PID
 # Writes: nothing global
 
 CLAUDE_DIST_URL="https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/latest"
@@ -72,4 +72,15 @@ check_for_updates() {
     disown
     echo "🔨 Starting background rebuild... (log: $BUILD_LOG)" >&2
     echo "   To cancel: kill -TERM -$(cat "$BUILD_PID")" >&2
+}
+
+# After the upgrade that removed `--node-version`, until its shared cache is deleted.
+retire_node_cache() {
+    local cache="${KIB_NODE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/keep-it-in-your-box/node}"
+    rm -f "${KIB_NODE_CONF:-${KIB_CONFIG%/*}/node-versions}"
+    [ -d "$cache" ] || return 0
+    echo "📦 kib: Node now installs per project: \`nvm install\` in the session; it persists." >&2
+    echo "   This needs the new image: run \`kib build\` once, with no kib session open." >&2
+    echo "   The old shared Node cache is unused. Once no kib session is open, free it with:" >&2
+    echo "   rm -rf $cache" >&2
 }

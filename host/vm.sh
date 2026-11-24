@@ -5,7 +5,7 @@
 # set, so it never restarts for a project; projects reach it only as their redacted views, which
 # it mounts from the host over NFS (vm_view_mount).
 #
-# Reads:  KIB_CONFIG KIB_STATE_ROOT KIB_ROOT HOME LIMA_VM_TYPE LIMA_MOUNT_TYPE KIB_NODE_CACHE
+# Reads:  KIB_CONFIG KIB_STATE_ROOT KIB_ROOT HOME LIMA_VM_TYPE LIMA_MOUNT_TYPE
 # Writes: DOCKER_HOST DOCKER_CONFIG (exported) _KIB_ENGINE_VM KIB_HOST_GATEWAY VM_MOUNTS VM_WANT
 #         PATH GVISOR_RUNTIME GVISOR_FLAGS
 # shellcheck disable=SC2034
@@ -31,7 +31,7 @@ GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-3"
 _vm_mounts() {
     local p
     VM_MOUNTS=(--mount-only "$HOME/.claude:w")
-    for p in "$KIB_STATE_ROOT:w" "$KIB_NODE_CACHE:w" "$KIB_ROOT"; do _vm_mount "$p"; done
+    for p in "$KIB_STATE_ROOT:w" "$KIB_ROOT"; do _vm_mount "$p"; done
     VM_WANT="$LIMA_MOUNT_TYPE ${VM_MOUNTS[*]}"
 }
 _vm_mount() { # <dir[:w]>

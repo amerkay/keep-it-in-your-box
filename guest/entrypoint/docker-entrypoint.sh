@@ -5,9 +5,8 @@ set -e
 HOST_UID="${HOST_UID:-1000}"
 HOST_GID="${HOST_GID:-1000}"
 
-# kib's own shims (the npx wrapper below). Its own directory, FIRST in both PATH exports: every
-# node in the version cache ships an npx, and $KIB_PREPEND_PATH puts that bin ahead of
-# /usr/local/bin — which is where this used to live, silently shadowed on every pinned project.
+# kib's own shims (the npx wrapper below). Its own directory, FIRST on PATH: every nvm Node ships
+# an npx, and its bin sits ahead of /usr/local/bin, where this used to live, silently shadowed.
 KIB_SHIM_DIR=/opt/kib-shims
 
 # Fail-closed cap check. This container is created with no CAP_SYS_ADMIN at all — the redacted
@@ -26,121 +25,32 @@ assert_no_sysadmin() {
     fi
 }
 
-# Ensure Claude is also available at the native per-user location.
+# Claude Code builds its shell snapshot from ~/.bashrc and replays it on every Bash tool call, and
+# docker's pre-created $HOME means /etc/skel never supplied one: seed it with the nvm init
+# (anthropics/claude-code#31437). ~/.nvm holds only the per-terminal Node links, never versions.
 # POSIX sh has no `local`, so the variables are prefixed to avoid clobbering the caller's.
-# Seed a private nvm per container. $NVM_DIR is both where nvm.sh lives and where `nvm install`
-# writes node builds, so the image's root-owned /opt/nvm cannot serve as it directly, and a
-# world-writable shared one would be sourced into a root `docker exec` shell. Runs from both
-# branches below because $HOME pre-exists (docker creates it as a mountpoint parent), which makes
-# `useradd -m` skip /etc/skel — this is the only seam every session passes through.
 ensure_user_nvm() {
     eun_home="$1"
-
-    [ -s /opt/nvm/nvm.sh ] || return 0
-    [ ! -e "$eun_home/.nvm" ] || return 0
-
-    cp -R /opt/nvm "$eun_home/.nvm" 2>/dev/null || return 0
-    # The user-level cache, mounted :ro, reached by ONE symlink: nvm enumerates versions
-    # with `find … -type d`, which skips symlinks, so per-version symlinks inside a real
-    # versions/ dir are invisible to it and only the parent-directory form works.
-    if [ -d /opt/nvm-versions ]; then
-        mkdir -p "$eun_home/.nvm/versions" 2>/dev/null || true
-        ln -s /opt/nvm-versions "$eun_home/.nvm/versions/node" 2>/dev/null || true
-    fi
-    # Root's copy lands root-owned; the already-the-user branch writes as the user already.
+    mkdir -p "$eun_home/.nvm" 2>/dev/null || true
+    [ -e "$eun_home/.bashrc" ] \
+        || printf '%s\n' '. /etc/kib-nvm.sh' >"$eun_home/.bashrc" 2>/dev/null || true
     if [ "$(id -u)" = "0" ]; then
-        chown -Rh "$HOST_UID:$HOST_GID" "$eun_home/.nvm" 2>/dev/null || true
-    fi
-
-    # Claude Code builds its shell snapshot from ~/.bashrc and replays it on every Bash tool
-    # call, so a definition only in /etc/bash.bashrc reaches a terminal and nothing else. Docker's
-    # pre-created $HOME means /etc/skel never supplied one. First line, ahead of any
-    # non-interactive guard added later (anthropics/claude-code#31437).
-    if [ ! -e "$eun_home/.bashrc" ] && [ -r /etc/kib-nvm.sh ]; then
-        printf '%s\n' '. /etc/kib-nvm.sh' >"$eun_home/.bashrc" 2>/dev/null || true
-        if [ "$(id -u)" = "0" ] && [ -f "$eun_home/.bashrc" ]; then
-            chown "$HOST_UID:$HOST_GID" "$eun_home/.bashrc" 2>/dev/null || true
-        fi
+        chown -h "$HOST_UID:$HOST_GID" "$eun_home/.nvm" "$eun_home/.bashrc" 2>/dev/null || true
     fi
 }
 
-# Resolve $KIB_NODE_VERSION (the `kib --node-version=` flag) to a bin dir, or empty for "leave
-# PATH alone". Echoes nothing and exits non-zero when the version is not baked: a session that
-# asked for 18 must not silently get the system node.
-#
-# The value crosses from host argv, so it is shape-checked BEFORE it touches a path and is then
-# resolved by globbing the store — never by concatenating input into a directory name.
-resolve_node_version() {
-    rnv_want="$1"
-
-    case "$rnv_want" in
-        system) return 0 ;;
-        v[0-9]* | [0-9]*) ;;
-        *)
-            echo "✗ kib: --node-version=$rnv_want is not a version." >&2
-            return 1
-            ;;
-    esac
-    case "$rnv_want" in
-        *[!0-9.v]*)
-            echo "✗ kib: --node-version=$rnv_want is not a version." >&2
-            return 1
-            ;;
-    esac
-
-    rnv_major="${rnv_want#v}"
-    rnv_major="${rnv_major%%.*}"
-    # Already the system node: nothing to prepend. Keeps --node-version=26 free of a baked copy.
-    if [ "$rnv_major" = "$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')" ]; then
-        return 0
-    fi
-
-    # One build per major is cached, so the single glob match is the answer: `18` lands on
-    # v18.20.8, and a full `v18.20.8` resolves to the same dir.
-    rnv_found=""
-    for rnv_dir in "/opt/nvm-versions/v$rnv_major".*; do
-        case "$rnv_dir" in
-            *'*') break ;; # no glob match
-        esac
-        case "${rnv_dir##*/}" in
-            "v$rnv_want" | "$rnv_want" | "v$rnv_major".*) rnv_found="$rnv_dir" ;;
-        esac
-    done
-
-    if [ -n "$rnv_found" ] && [ -x "$rnv_found/bin/node" ]; then
-        echo "$rnv_found/bin"
-        return 0
-    fi
-
-    # The host caches a version before starting the session, so reaching here means the fetch
-    # was skipped or failed — not that the image is missing something a rebuild would add.
-    echo "✗ kib: node $rnv_want is not in the cache. Cached:" >&2
-    for rnv_dir in /opt/nvm-versions/v*; do
-        [ -d "$rnv_dir" ] && echo "    ${rnv_dir##*/}" >&2
-    done
-    echo "  (plus the system node, $(node --version 2>/dev/null))" >&2
-    echo "  From a host terminal:  kib --node-version=$rnv_want exec true" >&2
-    return 1
-}
-
-# Sets KIB_PREPEND_PATH (consumed by both PATH exports below) for the requested node version.
-apply_node_version() {
-    # ORDER: the flag goes on first so the symlink lands in FRONT of it. Reversed, --node-version's
-    # fixed directory outranks the link and `nvm use` reports success while changing nothing.
-    if [ -n "${KIB_NODE_VERSION:-}" ]; then
-        anv_bin="$(resolve_node_version "$KIB_NODE_VERSION")" || exit 1
-        if [ -n "$anv_bin" ]; then
-            KIB_PREPEND_PATH="$anv_bin${KIB_PREPEND_PATH:+:$KIB_PREPEND_PATH}"
-        fi
-    fi
-
-    # A PATH entry whose TARGET can change is the only way an in-session `nvm use` reaches the
-    # next command: the snapshot's PATH string itself is frozen at session start. Dangling until
-    # something selects a version, which just falls through. Per terminal, like the flag.
-    KIB_NODE_CURRENT="$USER_HOME/.nvm/current.${KIB_SESSION_TAG:-default}"
-    export KIB_NODE_CURRENT
-    KIB_PREPEND_PATH="$KIB_NODE_CURRENT/bin${KIB_PREPEND_PATH:+:$KIB_PREPEND_PATH}"
-    export KIB_PREPEND_PATH
+# nvm, pixi and uv install into the project's persistent ~/.cache. Session branch only: root's
+# passes must never resolve a command from a box-writable dir.
+session_tools_path() {
+    stp_cache="${XDG_CACHE_HOME:-$USER_HOME/.cache}"
+    export NVM_DIR="$stp_cache/nvm" PIXI_HOME="$stp_cache/pixi" \
+        UV_PYTHON_INSTALL_DIR="$stp_cache/uv-python" UV_TOOL_DIR="$stp_cache/uv-tools" \
+        UV_TOOL_BIN_DIR="$stp_cache/bin" UV_PYTHON_BIN_DIR="$stp_cache/bin"
+    # Under $NVM_DIR, or `nvm current` reads this terminal's Node as `system`; the link it goes
+    # through ($NVM_DIR/terminals -> ~/.nvm) keeps the per-terminal links out of the volume.
+    export KIB_NODE_CURRENT="$NVM_DIR/terminals/current.${KIB_SESSION_TAG:-default}"
+    stp_tools="$KIB_NODE_CURRENT/bin:$NVM_DIR/default/bin:$PIXI_HOME/bin:$stp_cache/bin"
+    export PATH="$KIB_SHIM_DIR:$USER_HOME/.local/bin:$stp_tools:$PATH"
 }
 
 ensure_user_local_claude() {
@@ -266,13 +176,9 @@ if [ -n "${KIB_SESSION_TAG:-}" ] \
     export HOME="$USER_HOME"
     ensure_user_local_claude "$USER_HOME"
     ensure_user_nvm "$USER_HOME"
-    # Sessions land HERE — `kib_run_session` execs this entrypoint through gosu, already as the
-    # target user — so this is the only branch --node-version has to reach. Deliberately not in
-    # the root branch: an unresolvable version there would abort container creation rather than
-    # one terminal. PATH, not an nvm alias: $HOME is shared, so an alias would leak to every
-    # other terminal, and only PATH reaches non-interactive shells (Claude's tools, npx MCPs).
-    apply_node_version
-    export PATH="$KIB_SHIM_DIR:$USER_HOME/.local/bin:${KIB_PREPEND_PATH:+$KIB_PREPEND_PATH:}$PATH"
+    session_tools_path
+    mkdir -p "$NVM_DIR" 2>/dev/null || true
+    ln -sfn "$USER_HOME/.nvm" "$NVM_DIR/terminals" 2>/dev/null || true
     assert_no_sysadmin
     exec "$@"
 fi
@@ -445,30 +351,23 @@ for _h in "$USER_HOME" "${HOST_HOME:-}"; do
 done
 unset _h
 
-# Playwright's Chromium, parked where Puppeteer's `--channel stable` resolution looks. Still
-# load-bearing after the shim below: a caller who passes their own `--channel` gets no
-# `--executable-path` from us, and this is what that resolution then finds.
-mkdir -p /opt/google/chrome 2>/dev/null || true
-ln -sf "$(readlink -f /usr/local/bin/google-chrome-stable)" /opt/google/chrome/chrome 2>/dev/null || true
-
 # npx shim: lets `chrome-devtools-mcp` launch a browser at all here. Chrome's sandbox needs an
 # unprivileged user namespace, which --cap-drop=ALL + seccomp deny, so an unflagged launch dies
 # with "Target.setDiscoverTargets: Target closed". (The rejected image-wide wrapper is in
 # docs/design-notes/terminal-and-security.md.)
 #
-# In $KIB_SHIM_DIR, which both PATH exports put FIRST — not /usr/local/bin, where it lived until
-# a pinned project proved that dead: $KIB_PREPEND_PATH's node bins carry their own npx and won,
-# so the MCP launched Chrome sandboxed, it SIGTRAP'd at startup once per tool call, and the
-# host's crash reporter popped a notification for each (core_pattern is global, not per-namespace).
-# Container-only either way, and the plugin's STOCK manifest keeps working across updates.
+# In $KIB_SHIM_DIR, FIRST on the session PATH: an nvm Node's own npx won from /usr/local/bin, so
+# Chrome launched sandboxed and SIGTRAP'd once per tool call, each a host crash notification.
+# The browser is the project's own chrome-headless-shell (policy: `npx @puppeteer/browsers
+# install … --path ~/.cache/chrome`), the newest one; none installed adds no path.
 # Conservative: fires for that one package, and only appends what the caller did not pass, so a
 # custom --executable-path/--channel/--browser-url still wins. KIB_CHROME_MCP_ARGS=0 disables it.
 mkdir -p "$KIB_SHIM_DIR"
 cat >"$KIB_SHIM_DIR/npx" <<'NPXWRAPPER'
 #!/bin/sh
 # Find the real npx by walking PATH (no `which`: Debian is retiring it, and a bare `command -v`
-# would just find this shim again). Now that the shim is PATH's first entry, the walk is what
-# hands the pinned node version its own npx. Fail loudly rather than exec'ing "".
+# would just find this shim again). The shim is PATH's first entry, so the walk is what hands the
+# selected Node its own npx. Fail loudly rather than exec'ing "".
 # The self-path is a literal — the heredoc is quoted — and must equal $KIB_SHIM_DIR/npx;
 # tests/check/regressions.sh holds the two in step.
 real_npx=""
@@ -501,12 +400,13 @@ if [ "${KIB_CHROME_MCP_ARGS:-1}" != 0 ]; then
   done
   if [ "$pkg" = 1 ] && [ "$remote" = 0 ]; then
     [ "$headless" = 1 ] || extra="$extra --headless"
-    [ "$exec_path" = 1 ] || extra="$extra --executable-path=/usr/local/bin/google-chrome-stable"
+    chrome="$(ls -d "${XDG_CACHE_HOME:-$HOME/.cache}"/chrome/chrome-headless-shell/*/*/chrome-headless-shell 2>/dev/null | sort -V | tail -1)"
+    [ "$exec_path" = 1 ] || [ -z "$chrome" ] || extra="$extra --executable-path=$chrome"
     [ "$sandbox" = 1 ] || extra="$extra --chrome-arg=--no-sandbox --chrome-arg=--disable-setuid-sandbox"
     [ "$stats" = 1 ] || extra="$extra --no-usage-statistics"
   fi
 fi
-# $extra unquoted on purpose — it is a word list built only from the space-free literals above.
+# $extra unquoted on purpose: a word list of the literals above and a glob of space-free names.
 exec "$real_npx" "$@" $extra
 NPXWRAPPER
 chmod +x "$KIB_SHIM_DIR/npx"
@@ -519,7 +419,6 @@ fi
 
 # Set up environment for the target user
 export HOME="$USER_HOME"
-export PATH="$KIB_SHIM_DIR:$USER_HOME/.local/bin:${KIB_PREPEND_PATH:+$KIB_PREPEND_PATH:}$PATH"
 
 # Switch to the host project directory — the redacted view. kib refuses to start the container
 # at all if that mount is not up, so there is nothing to check here.
@@ -529,5 +428,6 @@ cd "${HOST_PWD:-/workspace}"
 : >/run/kib-ready
 # exec gosu preserves the TTY properly (unlike su -c which wraps in a subshell). Not to the uid we
 # already are: gosu's setuid needs CAP_SETUID even then, which a rootless box does not have.
+# Absolute: no dir on PATH may stand in for the setuid step (security-test.sh checks).
 [ "$(id -u)" != "$HOST_UID" ] || exec "$@"
-exec gosu "$HOST_UID:$HOST_GID" "$@"
+exec /usr/sbin/gosu "$HOST_UID:$HOST_GID" "$@"

@@ -377,11 +377,6 @@ start_container() {
         _bind_shared_asset "$_entry" ""
     done
 
-    # The user-level Node cache, :ro. Unconditional and independent of --node-version: the mount
-    # is a live view, so a version cached later by any project appears in THIS container without
-    # recreating it. That is what lets --node-version stay a per-terminal exec setting.
-    add_node_cache_args
-
     # The one host→container route: -p 127.0.0.1:N:N per `kib --publish N`. Nothing by default,
     # and fixed here at creation — verify_publish_attach guards the attach path. (host/net.sh)
     add_publish_args
@@ -577,18 +572,9 @@ kib_run_session() {
     # CHOWN/DAC_OVERRIDE/FOWNER/SETGID/SETUID), inert under no-new-privileges at a non-root uid.
     # security-test.sh asserts CapEff=0 and that SYS_ADMIN is absent from the bounding set.
     # No gosu under rootless: it would setuid to the root it already is, which needs CAP_SETUID.
+    # Absolute, as root's exec must not resolve through PATH.
     local -a incmd=(/usr/local/bin/docker-entrypoint.sh "$@")
-    engine_rootless || incmd=(gosu "$(box_uid):$(box_gid)" "${incmd[@]}")
-
-    # Same reasoning as the tag below: --node-version rides the exec, so two terminals can run
-    # two Node versions against ONE container and no attach has to be refused over it. Empty
-    # unless the flag was given; the bare-"${arr[@]}" form would abort the launch under bash 3.2.
-    # `if`, not `[ … ] && …`: that form returns 1 when the test fails, which aborts the launch
-    # under set -e the day someone moves it to the end of a function.
-    local -a nodeenv=()
-    if [ -n "${NODE_VERSION:-}" ]; then
-        nodeenv=(-e KIB_NODE_VERSION="$NODE_VERSION")
-    fi
+    engine_rootless || incmd=(/usr/sbin/gosu "$(box_uid):$(box_gid)" "${incmd[@]}")
 
     # Set on the *exec*, not the container, so the tag is per-terminal and works against a
     # container created before this existed. Claude's tools and subagents inherit it.
@@ -599,6 +585,5 @@ kib_run_session() {
         -e LINES="$(tput lines 2>/dev/null || echo 40)" \
         -e TERM="${TERM:-xterm-256color}" \
         -e KIB_SESSION_TAG="$SESSION_TAG" \
-        ${nodeenv[@]+"${nodeenv[@]}"} \
         "$CNAME" "${incmd[@]}"
 }
