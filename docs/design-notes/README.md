@@ -17,3 +17,4 @@ debugging time.
 | [microvm.md](microvm.md) | Why not a VM per container; why Docker runs in one Lima VM (always on macOS) and projects reach it as NFS views |
 | [platform-matrix.md](platform-matrix.md) | Ubuntu vs macOS, row by row: what differs, how each row is proven, what still needs a Mac |
 | [terminal-and-security.md](terminal-and-security.md) | `tput`/left-arrow/daemon.log quirks, security posture, accepted risks |
+| [userspace-tools.md](userspace-tools.md) | The slim image: why the agent installs Node, Python, services and Chrome per project into `~/.cache`, and how root stays clear of them |

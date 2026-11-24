@@ -163,9 +163,10 @@ One line each; the full story is in the `docs/design-notes/` file in parentheses
 - **Don't refuse clipboard writes outright, and don't gate them on who is asking** — refusal
   broke the fullscreen TUI's select-to-copy, and the sidecar's own PID namespace makes
   `SO_PEERCRED` useless (pid 0). The content is the boundary. (`clipboard-and-dns.md`)
-- **Don't wrap `google-chrome` image-wide with `--no-sandbox`** — the entrypoint's `npx` shim
-  already makes the stock `chrome-devtools-mcp` plugin launch a browser; a Dockerfile wrapper is
-  redundant, needs a rebuild, and disarms every other Chrome caller. (`terminal-and-security.md`)
+- **Don't wrap Chrome image-wide with `--no-sandbox`** — the entrypoint's `npx` shim already
+  points the stock `chrome-devtools-mcp` plugin at the project's `~/.cache/chrome` browser; a
+  wrapper is redundant and disarms every other Chrome caller. (`terminal-and-security.md`)
+- **No Docker for the agent: not a sidecar, not inside the box.** The sidecar worked but cost a container per project and a non-`localhost` address; in-box Docker needs seccomp and `no-new-privileges` off. Don't bake languages, browsers or services back into the image either: the agent installs them per project into `~/.cache`, whose `bin` dirs go on the session `PATH` only, never root's. (`userspace-tools.md`)
 - **Sleep guard: Claude's own hook state, never a measurement of output** — byte sampling,
   transcript mtime and `claude agents --json` were each tried and removed; a background subagent
   writes almost nothing, so any output metric sleeps the machine mid-work. The verdict is

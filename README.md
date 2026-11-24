@@ -114,11 +114,12 @@ kib audit               # what would the host execute out of this repo?
 kib help                # the full verb table
 
 kib --publish=3000      # reach a dev server in the box at http://127.0.0.1:3000
-kib --node-version=20   # this terminal runs Node 20 (18|20|22|24 baked, no download)
 ```
 
 - **Verbs win over programs.** `kib bash` is an *error*, not a shell — pass-through is explicit, via `kib exec`.
 - **Ports are opt-in and loopback-only.** A box publishes nothing by default, so `--publish` is the only route from your browser. Bind the server to `0.0.0.0` inside (`vite --host`, `next dev -H 0.0.0.0`) or the published port has nothing to forward to.
+- **Tools install per project.** The box ships only the basics: `git`, `gh`, `python3`, `uv`, `nvm`, `pixi` and Chrome's libraries — no Node, no browser, no database. The agent installs what a project needs (`nvm install`, `uv python install`, `pixi global install postgresql`, a `chrome-headless-shell`) into that project's `~/.cache`, where it persists across sessions and never touches your host. That can reach 2–3 GB per project, reclaimed once the project has been closed for `cleanup_days` (default 14). How it works: [`userspace-tools.md`](docs/design-notes/userspace-tools.md).
+- **Upgrading from `--node-version`?** Run `kib build` once. The flag now only warns: run `nvm install` in the session instead. On macOS the VM restarts once to drop the old Node cache share, at the first launch with no other kib session open.
 - **Paste images with `Ctrl+V`, not `⌘V`.** The terminal handles `⌘V` itself and sends nothing at all for an image.
 
 <h2 id="compare"><img src="docs/assets/readme/section-compare.svg" width="100%" alt="How it compares"></h2>

@@ -27,18 +27,16 @@ So the inner sandbox is traded away; Docker stays the boundary.
 flags only when `chrome-devtools-mcp` is the package being run, so the plugin's stock, unmodified
 manifest (`{"command":"npx","args":["chrome-devtools-mcp@…"]}`) works with no per-project MCP
 config. It appends nothing the caller already passed, so `--headless=false` / a custom
-`--executable-path` still win. **Do not "generalise" this into `--no-sandbox` wrapper scripts over
-`google-chrome`/`google-chrome-stable` in the Dockerfile** — that was tried, is redundant with the
+`--executable-path` still win. **Do not "generalise" this into a `--no-sandbox` wrapper script
+over Chrome in the Dockerfile** — that was tried, is redundant with the
 shim (verified: the shim alone makes the stock plugin launch a page), needs a full image rebuild,
 and silently disarms every *other* Chrome caller too. `/dev/shm` is 64 MB here, but
-chrome-devtools-mcp's vendored puppeteer already passes `--disable-dev-shm-usage`.
+chrome-devtools-mcp's vendored puppeteer already passes `--disable-dev-shm-usage`. The browser is the project's own `chrome-headless-shell` under `~/.cache/chrome` (the image holds only its libraries); the shim passes the newest as `--executable-path`, or no path when none is installed ([userspace-tools.md](userspace-tools.md)).
 
-**Where the shim sits is load-bearing.** It lives in `$KIB_SHIM_DIR` (`/opt/kib-shims`), which both
-of the entrypoint's `export PATH=` lines put **first** — ahead of `$KIB_PREPEND_PATH`. It used to
-live in `/usr/local/bin`, reasoning about `/usr/bin`; but every node in the version cache ships its
-own `npx`, and `--node-version` puts that bin ahead of `/usr/local/bin`, so on any project with a
-Node pin the shim never ran. The stock manifest then launched Chrome by *channel* resolution
-(`/opt/google/chrome/chrome`, no `--executable-path`, no `--no-sandbox`), the sandbox init failed a
+**Where the shim sits is load-bearing.** It lives in `$KIB_SHIM_DIR` (`/opt/kib-shims`), which the
+session `PATH` puts **first**. It used to live in `/usr/local/bin`; but every nvm Node ships its own
+`npx`, and its bin sits ahead of `/usr/local/bin`, so the shim never ran. The stock manifest then
+launched Chrome with no `--executable-path` and no `--no-sandbox`, the sandbox init failed a
 `CHECK`, and the browser died of `SIGTRAP` at startup — retried once per tool call, so the MCP had
 no target and the agent read it as "Chrome is broken in this box". Regression-guarded, both the
 ordering and the shim's self-skip literal.
@@ -46,8 +44,6 @@ ordering and the shim's self-skip literal.
 Two things made that hard to see. Container crashes surface on the **host's** desktop crash
 reporter — `kernel.core_pattern` is global, not per-namespace, so the host's systemd-coredump
 handles them and records `COREDUMP_EXE` as the in-container path; on Plasma, DrKonqi then names
-`/opt/playwright-browsers/…/chrome` in a notification for a binary the host does not have. And the
-obvious probe lies: `google-chrome --headless=new --no-sandbox --dump-dom` hangs here whatever the
-shim did (GCM registration retries — same reason headless Chrome is not a usable rasterizer, see
-[architecture.md](architecture.md)), so it reads as a startup failure. Probe with
-`--remote-debugging-port` and `curl …/json/version` instead; a healthy box answers.
+the in-box Chrome path in a notification for a binary the host does not have. And full Chrome's
+`--headless=new --dump-dom` hung here whatever the shim did (GCM registration retries), so it read
+as a startup failure. `chrome-headless-shell --no-sandbox --dump-dom` renders (measured 2026-11-24).
