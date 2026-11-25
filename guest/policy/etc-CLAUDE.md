@@ -41,6 +41,7 @@
 - Services do not survive a new container: start them each session, stop them when done.
 - If `id -u` is 0, native Postgres refuses to start: `npx @electric-sql/pglite-socket --db ~/.cache/pglite` speaks its protocol (one connection at a time). `tar` may also report it cannot change owners or modes; the files still extract.
 - Never install into the project tree (`pixi init`, `.pixi/`, a repo-local store): it lands on the host, built for the wrong OS.
+- **Uninstall what you replace or stop using** — `~/.cache` is the user's disk: `nvm uninstall`, `uv python uninstall`, `pixi global uninstall`, old `chrome-headless-shell` versions; then `pixi clean cache`, `uv cache prune`. Never uninstall the project's default Node.
 
 ## Reaching a dev server from the host browser
 
