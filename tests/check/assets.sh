@@ -88,6 +88,8 @@ t_user_memory_roundtrip() {
         *"remembered in the box"*) pass "user memory: an in-box edit folds back to canonical" ;;
         *) fail "in-box CLAUDE.md edit was lost" "$(cat "$CLAUDE_HOME/CLAUDE.md")" ;;
     esac
+    is "user memory: the fold backs up the canonical it replaces" "canonical" \
+        "$(cat "${SESSION_BASE%/*}"/CLAUDE.md.before-*)"
 
     # Host edit mid-session, the session copy untouched: canonical stands, and nothing is said.
     place_user_claude_md

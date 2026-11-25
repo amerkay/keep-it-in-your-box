@@ -140,9 +140,14 @@ merge_out_user_claude_md() {
     else
         (umask 077 && cp "$src" "$dst.kib.tmp") || rm -f "$dst.kib.tmp"
     fi
-    if [ -f "$dst.kib.tmp" ] && mv -f "$dst.kib.tmp" "$dst"; then
-        echo "ℹ️  kib: this session edited ~/.claude/CLAUDE.md — folded back into your user" \
-            "memory, where every project and a host claude will load it." >&2
+    # The container can outlive many terminals, so the edit may be days old: back up and say so.
+    kept="${SESSION_BASE%/*}/CLAUDE.md.before-$(date +%Y%m%d-%H%M%S)"
+    if [ -f "$dst.kib.tmp" ] && { if [ -f "$dst" ]; then cp -p "$dst" "$kept"; else : >"$kept"; fi; } \
+        && mv -f "$dst.kib.tmp" "$dst"; then
+        echo "ℹ️  kib: a session in this project's box, any time since its cold start, edited" \
+            "$dst — folded back into your user memory, where every project and a host claude" \
+            "will load it. Your previous copy is kept; see the change with:" \
+            "  diff '$kept' '$dst'" >&2
     else
         rm -f "$dst.kib.tmp" 2>/dev/null || true
         warn "could not fold this session's CLAUDE.md back to ~/.claude/CLAUDE.md."
