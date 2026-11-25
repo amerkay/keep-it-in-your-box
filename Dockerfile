@@ -33,7 +33,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     netcat-openbsd telnet bind9-dnsutils iputils-ping \
     # What a per-project chrome-headless-shell links (ldd, measured): ~20 MB, so no root later.
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatomic1 libatspi2.0-0t64 libdbus-1-3 \
-    libdrm2 libexpat1 libffi8 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libx11-6 libxau6 libxcb1 \
+    libdrm2 libexpat1 libffi8 libglib2.0-0t64 libnspr4 libnss3 libx11-6 libxau6 libxcb1 \
     libxcomposite1 libxdamage1 libxdmcp6 libxext6 libxfixes3 libxi6 libxkbcommon0 libxrandr2 \
     libxrender1 \
     fontconfig fonts-dejavu fonts-liberation \
@@ -49,6 +49,9 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     direnv \
     # Required for Claude Code's built-in sandbox
     bubblewrap socat \
+    # libgbm without its apt deps: mesa + LLVM (190 MB) are GPU backends headless Chrome never loads.
+    && cd /tmp && apt-get download libgbm1 && dpkg-deb -x libgbm1_*.deb gbm \
+    && cp -a gbm/usr/lib/*/libgbm.so.1* /usr/local/lib/ && ldconfig && rm -rf libgbm1_*.deb gbm \
     && rm -rf /var/lib/apt/lists/*
 
 # Runtime config for the packages above. Its own RUN so editing it is a seconds-long cached

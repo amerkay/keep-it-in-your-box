@@ -16,7 +16,7 @@ The image carries only the basics: shell tools, git, gh, python3 (kib's own gues
 | Per project, not a shared cache | A writable shared cache lets one project plant a binary another runs. A host-filled read-only cache (the removed `--node-version`) needed a host fetcher at a trust boundary and a host command per version. Duplication is reclaimed with the volume after `cleanup_days`. |
 | No Docker for the agent | A sidecar dockerd worked (19/19 probes on rootless), but cost a container per project, `kib-docker:<port>` instead of `localhost`, and packet-forging powers. Docker inside the box needs seccomp off (`unshare`), `no-new-privileges` off (`newuidmap`) and SETUID/SETGID. |
 | Not a persistent box with `sudo` | Root next to Claude by design, and apt installs vanish at each recreate anyway. |
-| Chrome's libraries in the image (~20 MB) | The same libs as a pixi env cost 105 MB per project plus an `LD_LIBRARY_PATH` wrapper; user-space apt worked but needs its own helper. |
+| Chrome's libraries in the image (~20 MB) | The same libs as a pixi env cost 105 MB per project plus an `LD_LIBRARY_PATH` wrapper; user-space apt worked but needs its own helper. `libgbm.so.1` is extracted from its `.deb`: through apt it pulls mesa and LLVM (190 MB), GPU backends headless Chrome never loads. |
 | No `TAR_OPTIONS` | As uid 0 with no caps, GNU tar fails to restore owners, and gVisor also refuses symlink `chmod`, so tar exits non-zero with or without `--no-same-owner`. nvm installs fine regardless. |
 
 ## Limits and accepted risks
@@ -38,4 +38,5 @@ The image carries only the basics: shell tools, git, gh, python3 (kib's own gues
 | `uv python install 3.12` | 1.5 s | 96 MB |
 | `chrome-headless-shell` | ~20 s | 283 MB |
 | Chrome libs as a pixi env | | 105 MB |
-| Chrome libs as Debian packages | | 19 MB |
+| Chrome libs as Debian packages | | 19 MB (+190 MB if `libgbm1` comes through apt) |
+| Image | | 1.08 GB; 1.28 GB with mesa via apt (was 3.2 GB) |
