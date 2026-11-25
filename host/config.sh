@@ -121,7 +121,7 @@ _claude_md_base() { echo "${SESSION_BASE%/*}/CLAUDE.md.base"; } # beside the ses
 # Prose, so there is nothing to vet; but it loads in every project and in a host `claude`, so say
 # so. Write-if-present, like merge-out-json: an in-box delete never deletes canonical.
 merge_out_user_claude_md() {
-    local src="$SESSION_BASE/CLAUDE.md" dst="$CLAUDE_HOME/CLAUDE.md" base kept
+    local src="$SESSION_BASE/CLAUDE.md" dst="$CLAUDE_HOME/CLAUDE.md" base kept why
     base="$(_claude_md_base)"
     [ -f "$src" ] || return 0
     cmp -s "$src" "$dst" 2>/dev/null && return 0
@@ -132,9 +132,11 @@ merge_out_user_claude_md() {
             kept="${SESSION_BASE%/*}/CLAUDE.md.unmerged-$(date +%Y%m%d-%H%M%S)"
             rm -f "$dst.kib.tmp"
             cp "$src" "$kept"
+            why="the edits clash"
+            [ -f "$base" ] || why="kib has no copy from launch to tell which side edited it"
             # shellcheck disable=SC2088  # the tilde is prose for the user, not a path we open
-            warn "~/.claude/CLAUDE.md was edited both on the host and in this session and the" \
-                "edits clash, so this session's edit was NOT folded back. It is kept at $kept."
+            warn "~/.claude/CLAUDE.md differs between the host and this project's box and $why," \
+                "so the box's copy was NOT folded back. It is kept at $kept."
             return 0
         fi
     else
@@ -142,7 +144,8 @@ merge_out_user_claude_md() {
     fi
     # The container can outlive many terminals, so the edit may be days old: back up and say so.
     kept="${SESSION_BASE%/*}/CLAUDE.md.before-$(date +%Y%m%d-%H%M%S)"
-    if [ -f "$dst.kib.tmp" ] && { if [ -f "$dst" ]; then cp -p "$dst" "$kept"; else : >"$kept"; fi; } \
+    if [ -f "$dst.kib.tmp" ] \
+        && { if [ -f "$dst" ]; then cp -p "$dst" "$kept"; else : >"$kept"; fi; } \
         && mv -f "$dst.kib.tmp" "$dst"; then
         echo "ℹ️  kib: a session in this project's box, any time since its cold start, edited" \
             "$dst — folded back into your user memory, where every project and a host claude" \

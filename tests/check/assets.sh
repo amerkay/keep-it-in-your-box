@@ -116,6 +116,14 @@ t_user_memory_roundtrip() {
     is "user memory: a clashing box edit survives the next cold start" "edited in the box" \
         "$(cat "${SESSION_BASE%/*}"/CLAUDE.md.unmerged-*)"
 
+    # No staged base (a box from an older kib): nobody can tell who edited, so it is no "clash".
+    rm -f "${SESSION_BASE%/*}/CLAUDE.md.base"
+    printf 'from the box\n' >"$SESSION_BASE/CLAUDE.md"
+    case "$(merge_out_user_claude_md 2>&1)$(cat "$CLAUDE_HOME/CLAUDE.md")" in
+        *"no copy from launch"*"host wins") pass "user memory: a missing base keeps the host's copy" ;;
+        *) fail "a missing CLAUDE.md base was mishandled" "$(cat "$CLAUDE_HOME/CLAUDE.md")" ;;
+    esac
+
     # Write-if-present: an in-box delete must never delete the user's memory.
     rm -f "$SESSION_BASE/CLAUDE.md"
     merge_out_user_claude_md >/dev/null 2>&1
