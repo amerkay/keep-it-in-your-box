@@ -879,7 +879,7 @@ section "Per-project tools — root never runs what the box installed"
 # `sleep infinity` holds the env root's passes ended with, and the user can read it (PID 1 is root's).
 root_env() { # <cmd…>: run with that env; ~/.cache is box-written and persistent
     local vars
-    mapfile -d '' vars <"/proc/$(pgrep -P 1 -x sleep)/environ" || return
+    mapfile -d '' vars <"/proc/$(pgrep -o -P 1 -x sleep)/environ" || return
     env -i "${vars[@]}" "$@"
 }
 if [ "${KIB_ROOTLESS:-0}" = 1 ]; then

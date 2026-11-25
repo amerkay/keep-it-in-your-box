@@ -80,7 +80,8 @@ retire_node_cache() {
     rm -f "${KIB_NODE_CONF:-${KIB_CONFIG%/*}/node-versions}"
     [ -d "$cache" ] || return 0
     echo "📦 kib: Node now installs per project: \`nvm install\` in the session; it persists." >&2
-    echo "   This needs the new image: run \`kib build\` once, with no kib session open." >&2
+    docker image inspect -f '{{.Config.Env}}' "$IMAGE_NAME" 2>/dev/null | grep -q kib-nvm.sh \
+        || echo "   This needs the new image: run \`kib build\` once, with no kib session open." >&2
     echo "   The old shared Node cache is unused. Once no kib session is open, free it with:" >&2
     echo "   rm -rf $cache" >&2
 }

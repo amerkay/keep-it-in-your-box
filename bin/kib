@@ -67,7 +67,9 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --node-version=* | --node-version)
             _node_version_gone --node-version
-            [ "$1" != --node-version ] || [ $# -lt 2 ] || shift
+            case "$1:${2:-}" in # the bare form took a value; never swallow a verb
+                --node-version:[0-9]* | --node-version:v[0-9]* | --node-version:lts/*) shift ;;
+            esac
             shift
             ;;
         --publish=*)

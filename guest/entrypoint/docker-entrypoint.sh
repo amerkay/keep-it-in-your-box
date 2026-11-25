@@ -49,7 +49,7 @@ session_tools_path() {
     # Under $NVM_DIR, or `nvm current` reads this terminal's Node as `system`; the link it goes
     # through ($NVM_DIR/terminals -> ~/.nvm) keeps the per-terminal links out of the volume.
     export KIB_NODE_CURRENT="$NVM_DIR/terminals/current.${KIB_SESSION_TAG:-default}"
-    stp_tools="$KIB_NODE_CURRENT/bin:$NVM_DIR/default/bin:$PIXI_HOME/bin:$stp_cache/bin"
+    stp_tools="$KIB_NODE_CURRENT/bin:$NVM_DIR/project/default/bin:$PIXI_HOME/bin:$stp_cache/bin"
     export PATH="$KIB_SHIM_DIR:$USER_HOME/.local/bin:$stp_tools:$PATH"
 }
 
@@ -177,8 +177,13 @@ if [ -n "${KIB_SESSION_TAG:-}" ] \
     ensure_user_local_claude "$USER_HOME"
     ensure_user_nvm "$USER_HOME"
     session_tools_path
-    mkdir -p "$NVM_DIR" 2>/dev/null || true
+    mkdir -p "$NVM_DIR/project" 2>/dev/null || true
     ln -sfn "$USER_HOME/.nvm" "$NVM_DIR/terminals" 2>/dev/null || true
+    # `nvm exec` runs $NVM_DIR/nvm-exec, which sources nvm.sh from beside itself.
+    ln -sfn /opt/nvm/nvm-exec "$NVM_DIR/nvm-exec" 2>/dev/null || true
+    ln -sfn /opt/nvm/nvm.sh "$NVM_DIR/nvm.sh" 2>/dev/null || true
+    # One level deeper since nvm strips $NVM_DIR/<dir>/bin from PATH; carry an old default over.
+    [ ! -L "$NVM_DIR/default" ] || mv -fT "$NVM_DIR/default" "$NVM_DIR/project/default" || true
     assert_no_sysadmin
     exec "$@"
 fi

@@ -12,7 +12,7 @@ _t_ep="$KIB_ROOT/guest/entrypoint/docker-entrypoint.sh"
 _t_nvm="$KIB_ROOT/guest/entrypoint/kib-nvm.sh"
 
 # A removed flag must still be stripped, or its value is reported as the verb.
-for _t_flag in --node-version=18 "--node-version 18"; do
+for _t_flag in --node-version=18 "--node-version 18" --node-version; do
     # shellcheck disable=SC2086  # the space form is two words on purpose
     out="$(KIB_CONFIG="$(mktemp -u)" bash "$KIB_ROOT/bin/kib" $_t_flag badverb 2>&1)"
     case "$out" in
@@ -56,22 +56,23 @@ _t_nvm_run() { # <nvm args…>: one fresh shell, like one Claude tool call
 }
 _t_link() { readlink "$1" | sed 's#.*/##'; }
 _t_nvm_run install 20
-is "nvm install points the project default at it" "v20" "$(_t_link "$_t_dir/cache/nvm/default")"
+is "nvm install points the project default at it" "v20" \
+    "$(_t_link "$_t_dir/cache/nvm/project/default")"
 is "nvm install switches this terminal too" "v20" "$(_t_link "$_t_dir/current.t")"
 _t_nvm_run install 18 && _t_nvm_run use 20
-is "the last install is the default" "v18" "$(_t_link "$_t_dir/cache/nvm/default")"
+is "the last install is the default" "v18" "$(_t_link "$_t_dir/cache/nvm/project/default")"
 is "nvm use switches only this terminal" "v20" "$(_t_link "$_t_dir/current.t")"
 # nvm.sh replaces the nvm function it is loaded by: a second call in one shell must still relink.
 _t_nvm_run install 16 \; nvm install 22
 is "a second nvm in the same shell still sets the default" "v22" \
-    "$(_t_link "$_t_dir/cache/nvm/default")"
+    "$(_t_link "$_t_dir/cache/nvm/project/default")"
 
 # Session PATH: shim first (every nvm Node ships an npx), this terminal's Node before the default,
 # both under $NVM_DIR: nvm calls any other node `system`, and the wrapper made that the default.
 sed -n '/^session_tools_path()/,/^}/p' "$_t_ep" >"$_t_dir/stp.sh"
+_t_node="/c/nvm/terminals/current.t/bin:/c/nvm/project/default/bin"
 # shellcheck disable=SC2016  # expanded by the inner shell
-is "the session PATH order" \
-    "/s:/h/.local/bin:/c/nvm/terminals/current.t/bin:/c/nvm/default/bin:/c/pixi/bin:/c/bin:/usr/bin" \
+is "the session PATH order" "/s:/h/.local/bin:$_t_node:/c/pixi/bin:/c/bin:/usr/bin" \
     "$(env -i PATH=/usr/bin KIB_SHIM_DIR=/s USER_HOME=/h XDG_CACHE_HOME=/c KIB_SESSION_TAG=t \
         sh -c '. "$1"; session_tools_path; printf %s "$PATH"' _ "$_t_dir/stp.sh")"
 
@@ -116,4 +117,4 @@ case "$(_t_npx)" in
 esac
 
 rm -rf "$_t_dir"
-unset _t_dir _t_ep _t_nvm _t_flag _t_exports _t_stp_end _t_v _t_c out
+unset _t_dir _t_ep _t_nvm _t_node _t_flag _t_exports _t_stp_end _t_v _t_c out
