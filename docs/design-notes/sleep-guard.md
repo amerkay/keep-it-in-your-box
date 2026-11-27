@@ -167,7 +167,8 @@ recalibrates *before* its next read (`Timekeeper.addRef` → `update(true)`), so
 wake is fresh and the floor is never raised. On logind's `PrepareForSleep(true)` the script holds a
 *delay* lock (WHO `kib-pause`, never `claude-code`), runs `docker pause` on the box, waits
 `SLEEP_PAUSE_PARK=3` s while paused tasks' pending timers fire out, then releases the lock. It
-unpauses on wake. That parked first update calibrates across the suspend, so the clock runs slow
+unpauses on wake, re-taking the lock *first*: on 2026-11-27 the lid bounced shut 1 s after wake, the
+suspend beat the re-lock, and the box slept running (frozen ~7 min). That parked first update calibrates across the suspend, so the clock runs slow
 for about 1 s until the normal "Extreme clock error" reset; it lags and never jumps ahead. It needs
 `gdbus`; `dbus-monitor` and `busctl monitor` need root. **Residual:** a clock read in the last second
 before the suspend (a repeating timer, late network traffic) leaves the updater active, and the

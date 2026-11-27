@@ -57,9 +57,10 @@ while read -r line; do
             kill "$LOCK" 2>/dev/null
             ;;
         *'PrepareForSleep (false'*)
+            # Lock first: a lid that bounces shut right after wake must wait for the next pause.
+            hold
             set_paused false || notify_desktop critical "kib: $CONTAINER is still paused" \
                 "Unpause it: docker unpause $CONTAINER"
-            hold
             ;;
     esac
 done <"$EV/fifo"
