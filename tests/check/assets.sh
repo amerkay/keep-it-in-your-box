@@ -89,7 +89,18 @@ t_user_memory_roundtrip() {
         *) fail "in-box CLAUDE.md edit was lost" "$(cat "$CLAUDE_HOME/CLAUDE.md")" ;;
     esac
     is "user memory: the fold backs up the canonical it replaces" "canonical" \
-        "$(cat "${SESSION_BASE%/*}"/CLAUDE.md.before-*)"
+        "$(cat "$CLAUDE_HOME"/backups/CLAUDE.md.*)"
+    local i
+    for i in 10 11 12 13 14 15 16 17 18 19 20 21; do
+        printf 'v%s\n' "$i" >"$CLAUDE_HOME/backups/CLAUDE.md.200001$i-000000"
+    done
+    is "user memory: only the last 10 backups are kept, the newest being canonical" "10 0" \
+        "$(
+            backup_user_claude_md >/dev/null
+            set -- "$CLAUDE_HOME"/backups/CLAUDE.md.*
+            cmp -s "$(backup_user_claude_md)" "$CLAUDE_HOME/CLAUDE.md"
+            echo "$# $?"
+        )"
 
     # Host edit mid-session, the session copy untouched: canonical stands, and nothing is said.
     place_user_claude_md
@@ -104,6 +115,16 @@ t_user_memory_roundtrip() {
     merge_out_user_claude_md >/dev/null 2>&1
     is "user memory: edits on both sides, apart, are merged" "A b c D" \
         "$(tr '\n' ' ' <"$CLAUDE_HOME/CLAUDE.md" | sed 's/ $//')"
+    # 2026-11-25: a box copy that is an older canonical, against a base equal to canonical.
+    printf 'old\n' >"$CLAUDE_HOME/CLAUDE.md"
+    place_user_claude_md
+    printf 'new\n' >"$CLAUDE_HOME/CLAUDE.md"
+    place_user_claude_md
+    printf 'old\n' >"$SESSION_BASE/CLAUDE.md"
+    case "$(merge_out_user_claude_md 2>&1)$(cat "$CLAUDE_HOME/CLAUDE.md")" in
+        *"older version"*"new") pass "user memory: a stale box copy never undoes later edits" ;;
+        *) fail "a stale box copy reverted canonical" "$(cat "$CLAUDE_HOME/CLAUDE.md")" ;;
+    esac
     # Both sides edited the same line: the host's stands, the box's outlives the next cold start.
     place_user_claude_md
     printf 'host wins\n' >"$CLAUDE_HOME/CLAUDE.md"

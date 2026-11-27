@@ -105,6 +105,7 @@ verify_policy_attach() {
 # which a host `claude` also loads; the copy is folded back at teardown instead.
 place_user_claude_md() {
     local md="$SESSION_BASE/CLAUDE.md"
+    backup_user_claude_md >/dev/null # also catches writers kib never sees, between launches
     if [ -f "$CLAUDE_HOME/CLAUDE.md" ]; then
         cp "$CLAUDE_HOME/CLAUDE.md" "$md.kib.tmp" && mv "$md.kib.tmp" "$md"
         cp "$md" "$(_claude_md_base)" # what each side changed is judged against this
@@ -113,6 +114,32 @@ place_user_claude_md() {
     fi
 }
 _claude_md_base() { echo "${SESSION_BASE%/*}/CLAUDE.md.base"; } # beside the session, not in it
+
+# Canonical's last 10 distinct versions, beside Claude's own backups and never mounted in a box.
+# Prints the newest backup's path. Names sort by time, and so does a glob.
+backup_user_claude_md() {
+    local src="$CLAUDE_HOME/CLAUDE.md" dir="$CLAUDE_HOME/backups" last="" f
+    [ -f "$src" ] || return 0
+    mkdir -p "$dir" || return 1
+    for f in "$dir"/CLAUDE.md.*; do [ -f "$f" ] && last="$f"; done
+    if [ -z "$last" ] || ! cmp -s "$last" "$src"; then
+        last="$dir/CLAUDE.md.$(date +%Y%m%d-%H%M%S)-$(hash8 "$(cat "$src")")" # 2 in 1 s: no clash
+        cp -p "$src" "$last" || return 1
+        set -- "$dir"/CLAUDE.md.*
+        while [ $# -gt 10 ]; do
+            rm -f "$1"
+            shift
+        done
+    fi
+    echo "$last"
+}
+
+# A copy matching a version canonical already had is a stale box, not an edit: folding it undoes.
+_claude_md_is_history() {
+    local f
+    for f in "$CLAUDE_HOME"/backups/CLAUDE.md.*; do cmp -s "$1" "$f" && return 0; done
+    return 1
+}
 
 # The way back out, and the reason `#` memory written in a box is not lost: without it the session
 # copy is silently clobbered by the next cold start's re-copy. A three-way check against the copy
@@ -126,31 +153,32 @@ merge_out_user_claude_md() {
     [ -f "$src" ] || return 0
     cmp -s "$src" "$dst" 2>/dev/null && return 0
     cmp -s "$src" "$base" 2>/dev/null && return 0 # the session never edited it
-    if [ -f "$dst" ] && ! cmp -s "$dst" "$base" 2>/dev/null; then
-        # A clash is parked outside the session dir: the next cold start re-copies over it.
-        if ! (umask 077 && git merge-file -p "$dst" "$base" "$src" >"$dst.kib.tmp") 2>/dev/null; then
-            kept="${SESSION_BASE%/*}/CLAUDE.md.unmerged-$(date +%Y%m%d-%H%M%S)"
-            rm -f "$dst.kib.tmp"
-            cp "$src" "$kept"
-            why="the edits clash"
-            [ -f "$base" ] || why="kib has no copy from launch to tell which side edited it"
-            # shellcheck disable=SC2088  # the tilde is prose for the user, not a path we open
-            warn "~/.claude/CLAUDE.md differs between the host and this project's box and $why," \
-                "so the box's copy was NOT folded back. It is kept at $kept."
-            return 0
-        fi
+    if _claude_md_is_history "$src"; then
+        # 2026-11-25: a box holding a 5-day-old copy "folded" it over every later edit.
+        why="the box's copy is an older version of it (in $CLAUDE_HOME/backups/), not an edit"
+    elif [ -f "$dst" ] && ! cmp -s "$dst" "$base" 2>/dev/null; then
+        (umask 077 && git merge-file -p "$dst" "$base" "$src" >"$dst.kib.tmp") 2>/dev/null \
+            || why="the edits clash"
+        [ -f "$base" ] || why="kib has no copy from launch to tell which side edited it"
     else
         (umask 077 && cp "$src" "$dst.kib.tmp") || rm -f "$dst.kib.tmp"
     fi
+    if [ -n "${why:-}" ]; then
+        # Parked outside the session dir: the next cold start re-copies over it.
+        kept="${SESSION_BASE%/*}/CLAUDE.md.unmerged-$(date +%Y%m%d-%H%M%S)"
+        rm -f "$dst.kib.tmp"
+        cp "$src" "$kept"
+        # shellcheck disable=SC2088  # the tilde is prose for the user, not a path we open
+        warn "~/.claude/CLAUDE.md differs between the host and this project's box and $why," \
+            "so the box's copy was NOT folded back. It is kept at $kept."
+        return 0
+    fi
     # The container can outlive many terminals, so the edit may be days old: back up and say so.
-    kept="${SESSION_BASE%/*}/CLAUDE.md.before-$(date +%Y%m%d-%H%M%S)"
-    if [ -f "$dst.kib.tmp" ] \
-        && { if [ -f "$dst" ]; then cp -p "$dst" "$kept"; else : >"$kept"; fi; } \
-        && mv -f "$dst.kib.tmp" "$dst"; then
+    if [ -f "$dst.kib.tmp" ] && kept="$(backup_user_claude_md)" && mv -f "$dst.kib.tmp" "$dst"; then
         echo "ℹ️  kib: a session in this project's box, any time since its cold start, edited" \
             "$dst — folded back into your user memory, where every project and a host claude" \
-            "will load it. Your previous copy is kept; see the change with:" \
-            "  diff '$kept' '$dst'" >&2
+            "will load it. Your last 10 copies are in $CLAUDE_HOME/backups/; see the change with:" \
+            "  diff '${kept:-/dev/null}' '$dst'" >&2
     else
         rm -f "$dst.kib.tmp" 2>/dev/null || true
         warn "could not fold this session's CLAUDE.md back to ~/.claude/CLAUDE.md."
