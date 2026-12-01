@@ -126,6 +126,7 @@ t_user_memory_roundtrip() {
         *) fail "a stale box copy reverted canonical" "$(cat "$CLAUDE_HOME/CLAUDE.md")" ;;
     esac
     # Both sides edited the same line: the host's stands, the box's outlives the next cold start.
+    rm -f "${SESSION_BASE%/*}"/CLAUDE.md.unmerged-* # the stale copy above parked one too
     place_user_claude_md
     printf 'host wins\n' >"$CLAUDE_HOME/CLAUDE.md"
     printf 'edited in the box\n' >"$SESSION_BASE/CLAUDE.md"
