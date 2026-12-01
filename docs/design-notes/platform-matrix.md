@@ -47,7 +47,7 @@ everything else calls its shims or tests `is_macos`.
 
 | Behaviour | Ubuntu / Linux | macOS | Owner | Proven |
 |---|---|---|---|---|
-| DNS | `resolv-sync.sh` follows the host resolver across wifi/VPN changes, keeping `127.0.0.11` first | Skipped — the engine VM tracks the host resolver; one info line at launch | `clipboard-and-dns.md` | ✅ |
+| DNS | No VM: `host/rules-watch.sh` re-copies the host's nameservers into the box on every change. VM: the VM's resolvers | Skipped — the engine VM tracks the host resolver; one info line at launch | `clipboard-and-dns.md` | ✅ |
 | Broker | On by default, static `:ro` token, same delivery modes | Identical | `credential-broker.md` | ✅ |
 | Dual-homing | Broker net + default bridge, so host dev servers and LAN stay reachable | Identical | `credential-broker.md` | ✅ |
 

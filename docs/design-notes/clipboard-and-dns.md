@@ -8,6 +8,8 @@ the raw resource to the agent.
 (`microvm.md`), where the clipboard is the spool bridge on Linux too (`wl-paste`/`wl-copy` on the
 host side) and DNS is the VM's resolvers. The sections below keep their dead ends for the record.
 
+**2026-12-01: no-VM mode needs DNS sync again.** It copied the host's `nameserver` lines into the box once, at creation, so a wifi/VPN switch left the box asking the old network's server until a relaunch. `host/rules-watch.sh` (already one host poller per container) now re-copies them when the host's `/run/systemd/resolve/resolv.conf` changes: in place, since the box binds that inode, and never emptied, so offline keeps the last servers. The VM needs none of this: its resolvers do not change with the host's network.
+
 ## Clipboard
 
 The raw Wayland socket grants clipboard **writes**, and a *verbatim* write is host code execution at the next terminal paste (`ESC[201~` ends bracketed paste; the rest is typed input). `kib/guest/wayland_guard.py` runs in a sidecar (`${CNAME}-wl`, `--network none`) that alone holds the real socket, relaying the wire protocol:

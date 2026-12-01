@@ -146,7 +146,10 @@ prepare_redaction() {
     # pidfile is NOT bind-mounted into the box: teardown kills whatever group it names. The path
     # stays a LITERAL — tests/check/wiring.sh finds exec'd scripts by grepping this call shape,
     # and a variable hides them from it.
-    detach_pgrp "$KIB_ROOT/host/rules-watch.sh" "$VIEW_STATE" 200>&- 201>&- 205>&-
+    # No VM: the box's DNS is a copy of the host's, which changes with each network switch.
+    local dns=""
+    ! engine_native || dns="$RESOLV_STATE"
+    detach_pgrp "$KIB_ROOT/host/rules-watch.sh" "$VIEW_STATE" ${dns:+"$dns"} 200>&- 201>&- 205>&-
     echo $! >"$PATTERNS_STATE.watch.pid"
     disown 2>/dev/null || true
 }
