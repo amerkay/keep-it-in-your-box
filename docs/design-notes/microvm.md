@@ -49,7 +49,7 @@ Neither engine hands memory back while the VM runs (Lima's QEMU has no balloon, 
 vz's), so file cache fills any limit: a 4 GiB VM held 4.0 G of the host's `/dev/shm`. A bigger
 default stays taken; a cache trimmer (`memory.reclaim` works) was judged not worth it. On Linux the
 limit must stay under `/dev/shm`: QEMU backs guest RAM there for virtiofs. **zram swap, checked at
-each launch** (`_vm_zram`, half the VM's RAM; a VM up 8 h was found without it, and boot-only
+each launch** (`_vm_prep`, half the VM's RAM; a VM up 8 h was found without it, and boot-only
 never retried): gVisor holds a box's memory as shmem, which no swap meant
 nothing could move, and the OOM killer's pick is a whole box (`gvisor_sentry`), every session in
 it. Measured: 4 projects, about 2 GiB of boxes, a 500 MB sentry killed.
@@ -124,7 +124,7 @@ Adopted 2026-11-07, probed first. The broker stays on runc. The seams the 2026-1
   `--host-uds`. Docker's seccomp profile is enforced inside (`--oci-seccomp`).
 - **macOS file owners:** Apple's virtiofs reports the asker as a file's owner (cached per inode),
   so gVisor's root gofer saw kib's `700` dirs as root's → bindfs in the VM over `~/.claude` and
-  kib's state (`_vm_owners`). Never over a project: the VM's NFS client sees real owners, and bindfs over kib's own checkout hung `docker run` when kib was the project. Kib's checkout is world-readable, so it needs none. Always
+  kib's state (`_vm_prep`). Never over a project: the VM's NFS client sees real owners, and bindfs over kib's own checkout hung `docker run` when kib was the project. Kib's checkout is world-readable, so it needs none. Always
   `--multithreaded`: single-threaded, bindfs hung on the first stat of a transcript, as root and
   as the user (multithreaded: 240 files in 0.1 s). Its open-file limit is raised to 1048576: it holds an fd
   per open directory, gVisor keeps one open per cached directory, and the default 1024 ran out on

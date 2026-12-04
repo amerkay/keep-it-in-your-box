@@ -106,8 +106,7 @@ vm_up() {
     _vm_docker
     _KIB_ENGINE_VM=1
     KIB_HOST_GATEWAY="$LIMA_HOST_IP"
-    _vm_owners
-    _vm_zram
+    _vm_prep
     _vm_gvisor
     lock_fd -u 206
     exec 206>&-
@@ -126,18 +125,25 @@ _vm_mkdirs() {
 }
 _vm_save() { printf '%s\n' "$VM_WANT" >"$VM_SPEC"; } # the mount set the VM now has
 
-# Apple's virtiofs reports a file as owned by whoever asks, so gVisor (root) sees kib's private
-# dirs as root's and the box user is locked out. bindfs over each reports the host user instead.
+# Each launch, one VM call. Compressed swap first, best effort: a spike slows a box instead of
+# the kernel killing it (gVisor box memory is shmem: only swap moves it); a failed device is
+# removed so retries don't pile up. Then macOS only: Apple's virtiofs reports a file as owned by
+# whoever asks, so gVisor (root) sees kib's private dirs as root's and the box user is locked
+# out. bindfs over each reports the host user instead.
 # Never over kib's checkout: it hung `docker run` when kib was the project.
 # --multithreaded: single-threaded, bindfs hung on the first stat of a transcript (measured).
 # ulimit: it holds an fd per open dir, gVisor keeps one open per cached dir, and 1024 ran out
 # on the plugin tree (EMFILE in the box).
-_vm_owners() {
-    is_macos || return 0
-    local log="$KIB_STATE_ROOT/vm.log" d set=("$HOME/.claude" "$KIB_STATE_ROOT")
-    for d in "${set[@]}"; do mkdir -p "$d"; done
+_vm_prep() {
+    local log="$KIB_STATE_ROOT/vm.log" d set=()
+    ! is_macos || set=("$HOME/.claude" "$KIB_STATE_ROOT")
+    for d in ${set[@]+"${set[@]}"}; do mkdir -p "$d"; done
     # shellcheck disable=SC2016 # the VM's shell expands them
     vm_root sh -c 'u=$1 g=$2 && shift 2
+        grep -q zram /proc/swaps || { m=$(grep MemTotal /proc/meminfo | tr -dc 0-9)
+            modprobe zram && d=$(zramctl -f -a zstd -s $((m / 2))K) \
+                && { { mkswap "$d" && swapon "$d"; } || zramctl -r "$d"; }; } || echo "zram failed"
+        [ $# -gt 0 ] || exit 0
         command -v bindfs >/dev/null || apt-get install -y -q bindfs || exit 1
         ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
         for d; do
@@ -145,19 +151,10 @@ _vm_owners() {
                 || bindfs --multithreaded -o allow_other -u "$u" -g "$g" --chown-ignore \
                     --chgrp-ignore "$d" "$d" \
                 || exit 1
-        done' _ "$(id -u)" "$(id -g)" "${set[@]}" >"$log" 2>&1 || {
+        done' _ "$(id -u)" "$(id -g)" ${set[@]+"${set[@]}"} >"$log" 2>&1 || {
         tail -n 20 "$log" >&2
         die "could not give the VM your file owners (bindfs; full log: $log)."
     }
-}
-
-# Compressed swap in the VM's own RAM, checked each launch (a VM was seen without it): a spike
-# slows a box instead of the kernel killing it. gVisor box memory is shmem: only swap moves it.
-_vm_zram() {
-    # shellcheck disable=SC2016 # the VM's shell expands them
-    vm_root sh -c 'grep -q zram /proc/swaps && exit; m=$(grep MemTotal /proc/meminfo | tr -dc 0-9)
-        modprobe zram && d=$(zramctl -f -a zstd -s $((m / 2))K) && mkswap "$d" && swapon "$d"' \
-        >>"$KIB_STATE_ROOT/vm.log" 2>&1 || true
 }
 
 # Docker's classic storage, set once: containerd's keeps a compressed copy of every image (+3 GB)
@@ -411,18 +408,22 @@ _vm_linger_end() {
 
 # Lima's 4 GiB until the VM's kernel kills for memory, then double from its next boot, up to
 # half the host's RAM. Not a bigger default: the VM keeps what it used until it stops.
-# Told once per new kill, keyed by boot: a box dies with a bare gVisor `WaitPID failed: EOF`.
+# Told once per kill count and boot; the claim file keeps two closing sessions from both telling.
 _vm_oom() {
-    local seen="$KIB_STATE_ROOT/vm-oom" now cur want max
+    local seen="$KIB_STATE_ROOT/vm-oom" now claim cur want max
     # shellcheck disable=SC2016 # the VM's shell expands it
     now="$(vm_root sh -c 'echo "$(cat /proc/sys/kernel/random/boot_id)" \
         "$(grep "^oom_kill " /proc/vmstat)"' 2>/dev/null)" || return 0
     case "$now" in *" oom_kill "[1-9]*) ;; *) return 0 ;; esac
     [ "$now" != "$(cat "$seen" 2>/dev/null)" ] || return 0
-    echo "$now" >"$seen"
+    claim="$seen.${now%% *}.${now##* }"
+    (set -C && echo "$now" >"$claim") 2>/dev/null || return 0
     cur="$(limactl list --format '{{.Memory}}' "$KIB_VM_NAME" 2>/dev/null)"
     max="$(host_mem_kib)"
-    [ "$cur" -gt 0 ] 2>/dev/null && [ "$max" -gt 0 ] 2>/dev/null || return 0
+    if ! [ "$cur" -gt 0 ] 2>/dev/null || ! [ "$max" -gt 0 ] 2>/dev/null; then
+        rm -f "$claim" # untold: the next close tries again
+        return 0
+    fi
     cur=$((cur >> 30)) want=$((cur * 2)) max=$((max >> 21))
     [ "$want" -le "$max" ] || want=$max
     [ "$want" -ge "$cur" ] || want=$cur # never shrink a size set by hand
@@ -436,10 +437,11 @@ _vm_oom() {
             "For up to $max GiB, half your RAM:" \
             "  limactl stop $KIB_VM_NAME && limactl edit $KIB_VM_NAME --memory $max"
     else
-        warn "the VM ran out of memory ($cur GiB, kib's most: half your RAM) and stopped its" \
-            "biggest process, usually a whole project's box, with every session in it." \
-            "Run fewer projects at once, or lighten the job that was running."
+        warn "the VM ran out of memory ($cur GiB; kib grows it only to $max GiB, half your RAM)" \
+            "and stopped its biggest process, usually a whole project's box, with every session" \
+            "in it. Run fewer projects at once, or lighten the job that was running."
     fi
+    mv -f "$claim" "$seen"
 }
 
 # ── Disk cleanup ────────────────────────────────────────────────

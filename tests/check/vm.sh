@@ -29,10 +29,10 @@ case "\$1" in
             *"runsc install"*) echo "\${@: -1}" >>"$_vm_dir/runtimes" && echo gvisor >>"$_vm_dir/installs"
                 case "\$*" in *--dcache=*) echo dcache >>"$_vm_dir/flags" ;; esac ;;
             *nameserver*) echo "nameserver 192.168.5.3" ;;
-            *bindfs*) echo "\$*" >>"$_vm_dir/bindfs" ;;
             *only-upgrade*) echo docker >>"$_vm_dir/upgrades" ;;
             *vmstat*) [ ! -e "$_vm_dir/oom" ] || echo "boot1 oom_kill \$(cat "$_vm_dir/oom")" ;;
-            *zram*) echo zram >>"$_vm_dir/zram" ;;
+            *zram*) echo zram >>"$_vm_dir/zram"
+                case "\$*" in *"/.claude "*) echo "\$*" >>"$_vm_dir/bindfs" ;; esac ;;
             *"system prune"*) echo moved >>"$_vm_dir/classic" ;;
             *"docker info"*) if [ -e "$_vm_dir/classic" ]; then echo overlay2; else echo overlayfs; fi ;;
             *"mount -t nfs"*) echo "\$*" >>"$_vm_dir/nfs" ;;
@@ -258,22 +258,25 @@ esac
 rm -f "$_vm_dir/zram"
 _vm_run "$_vm_dir/bin:$PATH" _vm_t_up >/dev/null
 is "a running VM's swap is checked at each launch" "zram" "$(cat "$_vm_dir/zram" 2>/dev/null)"
-echo Stopped >"$_vm_dir/status" && rm -f "$_vm_dir/zram"
+echo Stopped >"$_vm_dir/status"
 _vm_run "$_vm_dir/bin:$PATH" _vm_t_up >/dev/null
 case "$(cat "$_vm_dir/edits" 2>/dev/null)" in
     *"--memory 8 kib-vm") pass "the next start from stopped doubles the VM's memory" ;;
     *) fail "the VM did not grow at its next start" "$(cat "$_vm_dir/edits" 2>/dev/null)" ;;
 esac
 is "then the plan is spent" "no" "$([ -e "$_vm_grow" ] && echo yes || echo no)"
-is "a boot turns on compressed swap" "zram" "$(cat "$_vm_dir/zram")"
 is "a VM on containerd storage moves to classic once, however often it boots" "moved" \
     "$(cat "$_vm_dir/classic" 2>/dev/null)"
 rm -f "$_vm_dir/status"
 echo 3 >"$_vm_dir/oom"
-case "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 4)$(cat "$_vm_grow" 2>/dev/null)" in
-    *"kib's most"*"lighten the job"*) pass "at half the host's RAM: told, nothing planned" ;;
-    *) fail "an out-of-memory kill at the cap was silent or planned a size" ;;
+case "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 4)" in
+    *"only to 2 GiB"*"lighten the job"*) pass "at half the host's RAM: told so" ;;
+    *) fail "an out-of-memory kill at the cap was silent" ;;
 esac
+is "at the cap, no bigger size is planned" "no" "$([ -e "$_vm_grow" ] && echo yes || echo no)"
+echo 4 >"$_vm_dir/oom" && touch "$_vm_dir/home/.local/state/kib/vm-oom.boot1.4"
+is "a kill another close is already telling stays quiet" "" \
+    "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 4)"
 
 _vm_t_lima() { # <answer> — the install prompt's outcome and any limactl it left
     printf '%s\n' "$1" | _vm_install " limactl docker" 2>&3 && echo installed || echo declined
