@@ -31,7 +31,7 @@ case "\$1" in
             *nameserver*) echo "nameserver 192.168.5.3" ;;
             *bindfs*) echo "\$*" >>"$_vm_dir/bindfs" ;;
             *only-upgrade*) echo docker >>"$_vm_dir/upgrades" ;;
-            *vmstat*) [ -e "$_vm_dir/oom" ] ;;
+            *vmstat*) [ ! -e "$_vm_dir/oom" ] || echo "boot1 oom_kill \$(cat "$_vm_dir/oom")" ;;
             *zram*) echo zram >>"$_vm_dir/zram" ;;
             *"system prune"*) echo moved >>"$_vm_dir/classic" ;;
             *"docker info"*) if [ -e "$_vm_dir/classic" ]; then echo overlay2; else echo overlayfs; fi ;;
@@ -243,13 +243,21 @@ _vm_grow="$_vm_dir/home/.local/state/kib/vm-memory"
 rm -f "$_vm_dir/edits"
 is "no out-of-memory kill: nothing said, the size kept" "" \
     "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 64)$(cat "$_vm_grow" 2>/dev/null)"
-touch "$_vm_dir/oom"
+echo 1 >"$_vm_dir/oom"
 case "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 64)" in
     *"out of memory (4 GiB)"*"gets 8 GiB from its next start"*"--memory 32") pass \
         "an out-of-memory kill: told, with the command for more" ;;
     *) fail "an out-of-memory kill went unreported" ;;
 esac
-is "said once per boot" "" "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 64)"
+is "a kill is told once" "" "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 64)"
+echo 2 >"$_vm_dir/oom"
+case "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 64)" in
+    *"out of memory"*) pass "a later kill on the same boot is told again" ;;
+    *) fail "a second out-of-memory kill went unreported" ;;
+esac
+rm -f "$_vm_dir/zram"
+_vm_run "$_vm_dir/bin:$PATH" _vm_t_up >/dev/null
+is "a running VM's swap is checked at each launch" "zram" "$(cat "$_vm_dir/zram" 2>/dev/null)"
 echo Stopped >"$_vm_dir/status" && rm -f "$_vm_dir/zram"
 _vm_run "$_vm_dir/bin:$PATH" _vm_t_up >/dev/null
 case "$(cat "$_vm_dir/edits" 2>/dev/null)" in
@@ -257,12 +265,15 @@ case "$(cat "$_vm_dir/edits" 2>/dev/null)" in
     *) fail "the VM did not grow at its next start" "$(cat "$_vm_dir/edits" 2>/dev/null)" ;;
 esac
 is "then the plan is spent" "no" "$([ -e "$_vm_grow" ] && echo yes || echo no)"
-is "a boot turns on compressed swap, a running VM is left alone" "zram" "$(cat "$_vm_dir/zram")"
+is "a boot turns on compressed swap" "zram" "$(cat "$_vm_dir/zram")"
 is "a VM on containerd storage moves to classic once, however often it boots" "moved" \
     "$(cat "$_vm_dir/classic" 2>/dev/null)"
 rm -f "$_vm_dir/status"
-_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 4 >/dev/null
-is "never past half the host's RAM, and never below a size set by hand" "4" "$(cat "$_vm_grow")"
+echo 3 >"$_vm_dir/oom"
+case "$(_vm_run "$_vm_dir/bin:$PATH" _vm_t_oom 4)$(cat "$_vm_grow" 2>/dev/null)" in
+    *"kib's most"*"lighten the job"*) pass "at half the host's RAM: told, nothing planned" ;;
+    *) fail "an out-of-memory kill at the cap was silent or planned a size" ;;
+esac
 
 _vm_t_lima() { # <answer> — the install prompt's outcome and any limactl it left
     printf '%s\n' "$1" | _vm_install " limactl docker" 2>&3 && echo installed || echo declined

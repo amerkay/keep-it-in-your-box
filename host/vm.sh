@@ -83,7 +83,7 @@ vm_up() {
             --vm-type="$LIMA_VM_TYPE" --mount-type="$LIMA_MOUNT_TYPE" \
             "${VM_MOUNTS[@]}" template:docker-rootful
         _vm_save
-        _vm_booted
+        _vm_classic_store
         status=Running
     elif [ "$VM_WANT" != "$(cat "$VM_SPEC" 2>/dev/null)" ]; then
         # A kib upgrade changed the mount set. Never cut a session, never bind what isn't mounted.
@@ -102,11 +102,12 @@ vm_up() {
             --memory "$(cat "$VM_GROW")" "$KIB_VM_NAME"
         rm -f "$VM_GROW"
     fi
-    [ "$status" = Running ] || { _limactl "starting its VM" start "$KIB_VM_NAME" && _vm_booted; }
+    [ "$status" = Running ] || { _limactl "starting its VM" start "$KIB_VM_NAME" && _vm_classic_store; }
     _vm_docker
     _KIB_ENGINE_VM=1
     KIB_HOST_GATEWAY="$LIMA_HOST_IP"
     _vm_owners
+    _vm_zram
     _vm_gvisor
     lock_fd -u 206
     exec 206>&-
@@ -150,10 +151,8 @@ _vm_owners() {
     }
 }
 
-_vm_booted() { _vm_zram && _vm_classic_store; } # nothing runs in it yet
-
-# Compressed swap in the VM's own RAM, each boot: a spike slows a box instead of the kernel
-# killing it. gVisor holds box memory as shmem, which nothing else can move out. Best effort.
+# Compressed swap in the VM's own RAM, checked each launch (a VM was seen without it): a spike
+# slows a box instead of the kernel killing it. gVisor box memory is shmem: only swap moves it.
 _vm_zram() {
     # shellcheck disable=SC2016 # the VM's shell expands them
     vm_root sh -c 'grep -q zram /proc/swaps && exit; m=$(grep MemTotal /proc/meminfo | tr -dc 0-9)
@@ -412,19 +411,24 @@ _vm_linger_end() {
 
 # Lima's 4 GiB until the VM's kernel kills for memory, then double from its next boot, up to
 # half the host's RAM. Not a bigger default: the VM keeps what it used until it stops.
+# Told once per new kill, keyed by boot: a box dies with a bare gVisor `WaitPID failed: EOF`.
 _vm_oom() {
-    local cur want max
-    [ ! -e "$VM_GROW" ] || return 0 # already said, this boot
-    vm_root grep -q '^oom_kill [1-9]' /proc/vmstat 2>/dev/null || return 0
+    local seen="$KIB_STATE_ROOT/vm-oom" now cur want max
+    # shellcheck disable=SC2016 # the VM's shell expands it
+    now="$(vm_root sh -c 'echo "$(cat /proc/sys/kernel/random/boot_id)" \
+        "$(grep "^oom_kill " /proc/vmstat)"' 2>/dev/null)" || return 0
+    case "$now" in *" oom_kill "[1-9]*) ;; *) return 0 ;; esac
+    [ "$now" != "$(cat "$seen" 2>/dev/null)" ] || return 0
+    echo "$now" >"$seen"
     cur="$(limactl list --format '{{.Memory}}' "$KIB_VM_NAME" 2>/dev/null)"
     max="$(host_mem_kib)"
     [ "$cur" -gt 0 ] 2>/dev/null && [ "$max" -gt 0 ] 2>/dev/null || return 0
     cur=$((cur >> 30)) want=$((cur * 2)) max=$((max >> 21))
     [ "$want" -le "$max" ] || want=$max
     [ "$want" -ge "$cur" ] || want=$cur # never shrink a size set by hand
-    echo "$want" >"$VM_GROW"
     notify_desktop normal "kib: the VM ran out of memory" "It had $cur GiB and stopped its biggest process, usually a whole project's box."
     if [ "$want" -gt "$cur" ]; then
+        echo "$want" >"$VM_GROW"
         warn "the VM ran out of memory ($cur GiB) and stopped its biggest process," \
             "usually a whole project's box, with every session in it." \
             "It gets $want GiB from its next start. To restart it now, close every session, then:" \
@@ -432,7 +436,9 @@ _vm_oom() {
             "For up to $max GiB, half your RAM:" \
             "  limactl stop $KIB_VM_NAME && limactl edit $KIB_VM_NAME --memory $max"
     else
-        warn "the VM ran out of memory ($cur GiB, kib's most: half your RAM) and stopped its biggest process."
+        warn "the VM ran out of memory ($cur GiB, kib's most: half your RAM) and stopped its" \
+            "biggest process, usually a whole project's box, with every session in it." \
+            "Run fewer projects at once, or lighten the job that was running."
     fi
 }
 

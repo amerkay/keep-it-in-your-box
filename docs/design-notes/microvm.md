@@ -43,11 +43,14 @@ VM only if no session holds fd 205 by then and no later close has replaced it. V
 
 **Memory: Lima's 4 GiB, doubled after an out-of-memory kill** (`_vm_oom`: the VM's
 `/proc/vmstat` read at each session close, applied at the next boot, up to half the host's RAM).
+Every new kill is told, keyed by boot id: once-per-boot hid two more kills at the 8 GiB cap, and
+the box's only trace is gVisor's `urpc method "containerManager.WaitPID" failed: EOF`.
 Neither engine hands memory back while the VM runs (Lima's QEMU has no balloon, and it never moves
 vz's), so file cache fills any limit: a 4 GiB VM held 4.0 G of the host's `/dev/shm`. A bigger
 default stays taken; a cache trimmer (`memory.reclaim` works) was judged not worth it. On Linux the
-limit must stay under `/dev/shm`: QEMU backs guest RAM there for virtiofs. **zram swap at each
-boot** (`_vm_zram`, half the VM's RAM): gVisor holds a box's memory as shmem, which no swap meant
+limit must stay under `/dev/shm`: QEMU backs guest RAM there for virtiofs. **zram swap, checked at
+each launch** (`_vm_zram`, half the VM's RAM; a VM up 8 h was found without it, and boot-only
+never retried): gVisor holds a box's memory as shmem, which no swap meant
 nothing could move, and the OOM killer's pick is a whole box (`gvisor_sentry`), every session in
 it. Measured: 4 projects, about 2 GiB of boxes, a 500 MB sentry killed.
 
