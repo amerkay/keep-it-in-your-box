@@ -524,7 +524,9 @@ _vet_pasted_secret() { # <provider-id> <pasted-string>
     local id="$1" secret="$2"
     case "$secret" in
         "") die "nothing entered — nothing was written." ;;
-        *[!\ -~]*) die "that contains control characters — not stored." ;;
+        # A class, not the range ` -~`: bash 3.2 resolves ranges by locale collation, so on
+        # macOS ordinary key characters fell "outside" it.
+        *[![:print:]]*) die "that contains control characters — not stored." ;;
         # A path is stored verbatim otherwise, and only the probe (a network round trip) ever
         # says why. `if`, not `&&`: a false test ending the branch would exit under `set -e`.
         /* | ./* | ~/*)
@@ -555,14 +557,14 @@ provider_login() {
     local id="${1:-claude}"
     need_python
     _provider_lookup "$id" || die "unknown provider: $id" "known: $(_provider_ids_csv)"
-    [ -t 0 ] || die "kib broker login needs an interactive terminal."
     mkdir -p "$KIB_DIR" && chmod 700 "$KIB_DIR"
 
     echo "🔐 kib broker login $id — add a credential the broker injects for you."
     echo "   Stored HOST-ONLY at: $_P_FILE"
     echo "   (mounted read-only into the broker; it never enters the sandbox)."
     echo
-    _provider_login_hint "$id"
+    # Piped (`pbpaste | kib broker login <id>`): no hint, and so no interactive mint.
+    [ ! -t 0 ] || _provider_login_hint "$id"
 
     if [ "$_P_KIND" = oauth ]; then
         local path=""

@@ -112,11 +112,19 @@ _vet_says() { # <pasted string> → ok|refused
 }
 _vet_got="$(_vet_says 'sk-ant-oat01-good')/$(_vet_says '{"claudeAiOauth":{"accessToken":"x"}}')"
 _vet_got="$_vet_got/$(_vet_says '{')/$(_vet_says "$_vet_tmp/tok")/$(_vet_says "$_vet_tmp/nope")"
-if [ "$_vet_got" = "ok/refused/refused/refused/ok" ]; then
-    pass "broker login: refuses .credentials.json content and a pasted file PATH, at the prompt"
+_vet_got="$_vet_got/$(_vet_says 'sk_Ab_9~')/$(_vet_says $'\e[200~sk_x')"
+if [ "$_vet_got" = "ok/refused/refused/refused/ok/ok/refused" ]; then
+    pass "broker login: refuses .credentials.json, a file PATH and escapes, at the prompt"
 else
     fail "the pasted-credential guards are wrong" \
-        "token/credsjson/brace/realpath/deadpath = $_vet_got (want ok/refused/refused/refused/ok)"
+        "token/credsjson/brace/realpath/deadpath/plain/escape = $_vet_got" \
+        "want ok/refused/refused/refused/ok/ok/refused"
+fi
+# A range (` -~`) collates by locale on macOS bash 3.2 and refused plain keys; classes don't.
+if sed -n '/^_vet_pasted_secret()/,/^}/p' "$KIB_ROOT/host/broker.sh" | grep -q '\[!\\ -~\]'; then
+    fail "_vet_pasted_secret uses a character range" "use [![:print:]]: ranges are locale-collated"
+else
+    pass "broker login's control-character check is locale-free"
 fi
 rm -rf "$_vet_tmp"
 unset _vet_tmp _vet_got
