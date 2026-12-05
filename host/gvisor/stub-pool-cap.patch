@@ -1,0 +1,268 @@
+diff --git a/pkg/sentry/platform/systrap/shared_context.go b/pkg/sentry/platform/systrap/shared_context.go
+index ebb3892..746ba94 100644
+--- a/pkg/sentry/platform/systrap/shared_context.go
++++ b/pkg/sentry/platform/systrap/shared_context.go
+@@ -125,7 +125,12 @@ func (sc *sharedContext) isActiveInSubprocess(s *subprocess) bool {
+ }
+ 
+ func (sc *sharedContext) interruptStub() (*thread, error) {
+-	if sc.subprocess.dead.Load() {
++	// destroyIdle unmaps the shared memory below under aliveMu, so a late
++	// interrupt never writes to an unmapped slot.
++	s := sc.subprocess
++	s.aliveMu.RLock()
++	defer s.aliveMu.RUnlock()
++	if s.dead.Load() {
+ 		return nil, errDeadSubprocess
+ 	}
+ 	// If this context is not being worked on right now we need to mark it as
+@@ -137,7 +142,6 @@ func (sc *sharedContext) interruptStub() (*thread, error) {
+ 	if threadID == invalidThreadID {
+ 		return nil, errNoStubThread
+ 	}
+-	s := sc.subprocess
+ 	s.sysmsgThreadsMu.RLock()
+ 	defer s.sysmsgThreadsMu.RUnlock()
+ 	sysmsgThread, ok := s.sysmsgThreads[threadID]
+diff --git a/pkg/sentry/platform/systrap/subprocess.go b/pkg/sentry/platform/systrap/subprocess.go
+index 8111ade..5b673d4 100644
+--- a/pkg/sentry/platform/systrap/subprocess.go
++++ b/pkg/sentry/platform/systrap/subprocess.go
+@@ -182,6 +182,11 @@ type subprocess struct {
+ 	// user mode.
+ 	contextQueue *contextQueue
+ 
++	// contextQueueRange and threadContextRange back contextQueue and
++	// threadContextRegion in the memory file; destroyIdle releases them.
++	contextQueueRange  memmap.FileRange
++	threadContextRange memmap.FileRange
++
+ 	// aliveMu synchronizes active subprocess operations with termination.
+ 	aliveMu sync.RWMutex
+ 
+@@ -401,6 +406,10 @@ func newSubprocess(create func() (*thread, error), memoryFile *pgalloc.MemoryFil
+ 
+ 		// Wait for requests to create threads.
+ 		for req := range requests {
++			if stop, ok := req.(requestStop); ok {
++				close(stop.done)
++				return
++			}
+ 			sp.handlePtraceSyscallRequest(req)
+ 		}
+ 
+@@ -460,6 +469,7 @@ func (s *subprocess) mapSharedRegions() {
+ 	}
+ 
+ 	s.contextQueue = contextQueue
++	s.contextQueueRange = contextQueueFR
+ 
+ 	// Map thread context region into the sentry.
+ 	threadContextFR, err := s.memoryFile.Allocate(uint64(stubContextRegionLen), opts)
+@@ -490,6 +500,7 @@ func (s *subprocess) mapSharedRegions() {
+ 	}
+ 
+ 	s.threadContextRegion = sentryThreadContextRegionAddr
++	s.threadContextRange = threadContextFR
+ }
+ 
+ func (s *subprocess) mapPrivateRegions() {
+@@ -527,7 +538,9 @@ func (s *subprocess) Release() {
+ 
+ func (s *subprocess) release() {
+ 	if s.alive() {
+-		globalPool.markAvailable(s)
++		if !s.lean() || !globalPool.markAvailable(s) {
++			s.destroyIdle()
++		}
+ 		return
+ 	}
+ 	if s.syscallThread != nil {
+diff --git a/pkg/sentry/platform/systrap/subprocess_idle.go b/pkg/sentry/platform/systrap/subprocess_idle.go
+new file mode 100644
+index 0000000..4339724
+--- /dev/null
++++ b/pkg/sentry/platform/systrap/subprocess_idle.go
+@@ -0,0 +1,159 @@
++// Copyright 2026 The gVisor Authors.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package systrap
++
++import (
++	"fmt"
++	"unsafe"
++
++	"golang.org/x/sys/unix"
++	"gvisor.dev/gvisor/pkg/hostsyscall"
++	"gvisor.dev/gvisor/pkg/log"
++)
++
++// Ported from gfire-sigs/gvx PR #116 (Apache-2.0). Every stub shares the
++// Sentry's fd table (CLONE_FILES), so each pooled stub multiplies the cost of
++// any host tool that walks /proc/<pid>/fd; an unbounded pool grows to the
++// sandbox's peak process count and never shrinks.
++
++// idleStubLimit returns how many idle stubs globalPool keeps: the base
++// GOMAXPROCS clamped to [8, 32], enough for parallel builds.
++var idleStubLimit = func() int {
++	return min(max(maxSysmsgThreads, 8), 32)
++}
++
++// leanSysmsgThreads bounds the sysmsg threads of a pooled stub. They never
++// exit, so a stub that once ran many threads at once would keep them all, idle,
++// until the pool hands it out again.
++const leanSysmsgThreads = 2
++
++// lean reports whether s is cheap enough to keep in globalPool.
++func (s *subprocess) lean() bool {
++	s.kickSysmsgMu.Lock()
++	defer s.kickSysmsgMu.Unlock()
++	return s.numSysmsgThreads <= leanSysmsgThreads
++}
++
++// requestStop makes a stub's request loop return; it closes done first.
++type requestStop struct {
++	done chan struct{}
++}
++
++// destroyIdle frees every host resource of a live stub that globalPool refused.
++//
++// Preconditions: s has no references, is not in the pool, is not the source
++// stub, and the caller holds no lock of s or of globalPool.
++func (s *subprocess) destroyIdle() {
++	if s == globalPool.source {
++		panic("systrap: destroyIdle called on the source stub")
++	}
++	s.killIdle()
++	s.stopRequestLoop()
++	// Reap the stub before its sysmsg threads: they are reparented by then.
++	reapChild(int(s.syscallThread.thread.tgid))
++	s.freeSyscallThread()
++	s.freeSysmsgThreads()
++	s.freeSharedRegions()
++}
++
++// killIdle is kill without wakeAllContexts: no context sleeps on an idle stub,
++// and waking all maxGuestContexts slots would commit the whole region.
++func (s *subprocess) killIdle() {
++	s.dead.Store(true)
++	// Wait for an in-flight createSysmsgThread, as kill does.
++	s.aliveMu.Lock()
++	defer s.aliveMu.Unlock()
++	s.syscallThread.thread.kill()
++}
++
++// stopRequestLoop returns once the request loop has returned. No new sender
++// exists: every sender checks s.dead under aliveMu first.
++func (s *subprocess) stopRequestLoop() {
++	stop := requestStop{done: make(chan struct{})}
++	s.requests <- stop
++	<-stop.done
++}
++
++// reapChild waits for pid to exit and collects it, or returns at once when the
++// Sentry is not its parent. Sysmsg threads are children of the stub and die by
++// PDEATHSIG; the Sentry owns them only as PID 1 of the sandbox's namespace.
++func reapChild(pid int) {
++	var status unix.WaitStatus
++	options := unix.WALL | unix.WNOHANG
++	for {
++		reaped, err := unix.Wait4(pid, &status, options, nil)
++		switch {
++		case err == unix.EINTR:
++		case err == unix.ECHILD:
++			return
++		case err != nil:
++			log.Warningf("systrap: wait4 of process %d failed: %v", pid, err)
++			return
++		case reaped == 0:
++			options = unix.WALL // Alive child: block until it exits.
++		default:
++			return
++		}
++	}
++}
++
++// freeSyscallThread closes the stub's seccomp listener (an fd in the Sentry's
++// shared table) and releases its message area.
++func (s *subprocess) freeSyscallThread() {
++	t := s.syscallThread
++	if t.seccompNotify != nil {
++		if err := t.seccompNotify.Close(); err != nil {
++			log.Warningf("systrap: close of seccomp listener failed: %v", err)
++		}
++	}
++	if t.sentryAddr != 0 {
++		unmapFromSentry(t.sentryAddr, syscallThreadMessageSize)
++		t.sentryAddr = 0
++	}
++	s.memoryFile.DecRef(t.stackRange)
++}
++
++// freeSysmsgThreads reaps each sysmsg thread the Sentry owns and releases its
++// stack.
++func (s *subprocess) freeSysmsgThreads() {
++	s.sysmsgThreadsMu.Lock()
++	defer s.sysmsgThreadsMu.Unlock()
++	for _, t := range s.sysmsgThreads {
++		reapChild(int(t.thread.tid))
++		t.unmapStackFromSentry()
++		s.memoryFile.DecRef(t.stackRange)
++	}
++	clear(s.sysmsgThreads)
++}
++
++// freeSharedRegions unmaps the context queue and the thread context region
++// from the Sentry and releases them.
++func (s *subprocess) freeSharedRegions() {
++	unmapFromSentry(uintptr(unsafe.Pointer(s.contextQueue)), uintptr(s.contextQueueRange.Length()))
++	s.memoryFile.DecRef(s.contextQueueRange)
++	s.contextQueue = nil
++
++	unmapFromSentry(s.threadContextRegion, uintptr(s.threadContextRange.Length()))
++	s.memoryFile.DecRef(s.threadContextRange)
++	s.threadContextRegion = 0
++}
++
++// unmapFromSentry panics on failure, as the engine's other unmap paths do: the
++// Sentry has lost track of its own mappings.
++func unmapFromSentry(addr, length uintptr) {
++	if errno := hostsyscall.RawSyscallErrno(unix.SYS_MUNMAP, addr, length, 0); errno != 0 {
++		panic(fmt.Sprintf("systrap: munmap(%#x, %#x) of a stub region failed: %v", addr, length, errno))
++	}
++}
+diff --git a/pkg/sentry/platform/systrap/subprocess_pool.go b/pkg/sentry/platform/systrap/subprocess_pool.go
+index 3a7a240..23a8da8 100644
+--- a/pkg/sentry/platform/systrap/subprocess_pool.go
++++ b/pkg/sentry/platform/systrap/subprocess_pool.go
+@@ -36,11 +36,17 @@ type subprocessPool struct {
+ 	available []*subprocess
+ }
+ 
+-func (p *subprocessPool) markAvailable(s *subprocess) {
++// markAvailable adds s to the pool and returns true, or returns false when the
++// pool already holds idleStubLimit() stubs.
++func (p *subprocessPool) markAvailable(s *subprocess) bool {
+ 	p.mu.Lock()
+ 	defer p.mu.Unlock()
+ 
++	if len(p.available) >= idleStubLimit() {
++		return false
++	}
+ 	p.available = append(p.available, s)
++	return true
+ }
+ 
+ func (p *subprocessPool) fetchAvailable() *subprocess {

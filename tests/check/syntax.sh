@@ -13,8 +13,9 @@ HOST_BASH=(bin/kib host/*.sh tools/*.sh dev.sh tests/check.sh tests/lib.sh tests
 # Host-side POSIX sh.
 HOST_SH=(host/clipboard-bridge.sh)
 # Host-side but structurally Linux-only (reads /proc, drives systemd): syntax + shellcheck,
-# exempt from the portability contract by design — it may use declare -A and friends.
-LINUX_BASH=(host/sleep-monitor.sh)
+# exempt from the portability contract by design — it may use declare -A and friends. The gVisor
+# build runs only beside a Linux Docker (no-VM engines, or inside the VM).
+LINUX_BASH=(host/sleep-monitor.sh host/gvisor-install.sh)
 # Container-side (always Linux): syntax only, exempt from the portability contract.
 CONT_SH=(guest/entrypoint/*.sh guest/bin/broker)
 CONT_BASH=(tests/security-test.sh)
@@ -22,7 +23,7 @@ CONT_BASH=(tests/security-test.sh)
 # host/clipboard-bridge.sh is POSIX sh, so drop it from the bash list it globbed into.
 _filtered=()
 for f in "${HOST_BASH[@]}"; do
-    case "$f" in host/clipboard-bridge.sh | host/sleep-monitor.sh) continue ;; esac
+    case "$f" in host/clipboard-bridge.sh | host/sleep-monitor.sh | host/gvisor-install.sh) continue ;; esac
     _filtered+=("$f")
 done
 HOST_BASH=("${_filtered[@]}")

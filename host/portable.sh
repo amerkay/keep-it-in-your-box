@@ -130,9 +130,6 @@ hash8() {
 sha256_file() {
     if [ "$KIB_OS" = darwin ]; then shasum -a 256 <"$1"; else sha256sum <"$1"; fi | cut -d' ' -f1
 }
-sha512_file() {
-    if [ "$KIB_OS" = darwin ]; then shasum -a 512 <"$1"; else sha512sum <"$1"; fi | cut -d' ' -f1
-}
 
 host_mem_kib() {
     if [ "$KIB_OS" = darwin ]; then echo $(($(sysctl -n hw.memsize) >> 10)); else

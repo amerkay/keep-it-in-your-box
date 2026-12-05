@@ -3,7 +3,7 @@
 # (CLAUDE.md): a pick that needs root prints the steps and quits; it works from the next launch.
 # The VM measured ~2x the idle cost of gVisor without it (2026-11-13, `kib stats`, microvm.md).
 #
-# Reads:  KIB_CFG_VM KIB_CFG_DOCKER KIB_CONFIG GVISOR_VERSION GVISOR_RUNTIME XDG_RUNTIME_DIR
+# Reads:  KIB_CFG_VM KIB_CFG_DOCKER KIB_CONFIG GVISOR_* GOLANG_IMAGE KIB_ROOT XDG_RUNTIME_DIR
 # Writes: ENGINE (vm | rootless | rootful | ask) DOCKER_HOST (exported, rootless socket)
 #         _KIB_ROOTFUL _KIB_CONSENTED KIB_CFG_VM KIB_CFG_DOCKER MENU_*
 # shellcheck disable=SC2034
@@ -99,34 +99,30 @@ _steps() { # <what it sets up> <line…>
 }
 
 _rootful_steps() {
-    local v="$GVISOR_VERSION" d="/opt/kib-gvisor/$GVISOR_VERSION" t=/tmp/kib-gvisor.tar.bz2
+    local d="/opt/kib-gvisor/$GVISOR_BUILD"
     [ "$(_rootful _docker_kind)" = rootful ] || printf '%s\n' "" \
         "⚠️  ${C_Y}${C_B}kib: your Docker is not answering at $ROOTFUL_SOCK.$C_0" \
         "   Start it first (sudo systemctl start docker) and be in group docker," \
         "   or install it: https://docs.docker.com/engine/install/" >&2
     _steps "gVisor for your Docker" \
-        "# 1. Download gVisor $v, Google's release build." \
-        "curl -fL --progress-bar -o $t \\" \
-        "    https://storage.googleapis.com/gvisor/releases/release/$v/$(uname -m)/gvisor.tar.bz2" \
+        "# 1. Build kib's gVisor into $d: Google's release $GVISOR_VERSION, sha512-checked," \
+        "#    with runsc rebuilt from source plus kib's patches ($KIB_ROOT/host/gvisor/)." \
+        "#    Root-owned, so nothing you run without sudo can swap the binary. A few minutes." \
+        "#    Read the script first: $KIB_ROOT/host/gvisor-install.sh" \
+        "sudo bash $KIB_ROOT/host/gvisor-install.sh $d $GVISOR_VERSION \\" \
+        "    $(_gvisor_sha) \\" \
+        "    $GVISOR_COMMIT \\" \
+        "    $GOLANG_IMAGE" \
         "" \
-        "# 2. Check its sha512, then unpack it into $d." \
-        "#    Root-owned, so nothing you run without sudo can swap the binary." \
-        "#    Expect: $t: OK" \
-        "sha=$(_gvisor_sha)" \
-        "echo \"\$sha  $t\" | sha512sum -c \\" \
-        "    && sudo mkdir -p $d \\" \
-        "    && sudo tar -xjf $t -C $d \\" \
-        "    && rm $t" \
-        "" \
-        "# 3. Register it with Docker as runtime $GVISOR_RUNTIME (/etc/docker/daemon.json)." \
+        "# 2. Register it with Docker as runtime $GVISOR_RUNTIME (/etc/docker/daemon.json)." \
         "sudo $d/runsc install --runtime=$GVISOR_RUNTIME \\" \
         "    -- $GVISOR_FLAGS" \
         "" \
-        "# 4. Let your Docker (root) read kib's redaction view: FUSE user_allow_other." \
+        "# 3. Let your Docker (root) read kib's redaction view: FUSE user_allow_other." \
         "grep -qx user_allow_other $FUSE_CONF \\" \
         "    || echo user_allow_other | sudo tee -a $FUSE_CONF" \
         "" \
-        "# 5. Reload Docker. Running containers keep running." \
+        "# 4. Reload Docker. Running containers keep running." \
         "sudo systemctl reload docker"
 }
 

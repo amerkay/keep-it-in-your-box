@@ -1,0 +1,87 @@
+diff --git a/pkg/sentry/time/calibrated_clock.go b/pkg/sentry/time/calibrated_clock.go
+index d8e7003..fb6122b 100644
+--- a/pkg/sentry/time/calibrated_clock.go
++++ b/pkg/sentry/time/calibrated_clock.go
+@@ -211,6 +211,12 @@ func (c *CalibratedClock) Update(parked bool) (Parameters, bool) {
+ 	return c.params, c.ready
+ }
+ 
++// maxExtrapolation bounds how far GetTime extrapolates past the last
++// calibration. In use, the clock is updated every ApproxUpdateInterval and is
++// recalibrated before use after being parked, so its parameters are at most
++// about two intervals old.
++const maxExtrapolation = ReferenceNS(3 * ApproxUpdateInterval)
++
+ // GetTime returns the current time based on the clock calibration.
+ //
+ // +checklocksexclude:c.mu
+@@ -226,15 +232,18 @@ func (c *CalibratedClock) GetTime() (int64, error) {
+ 
+ 	now := c.ref.Cycles()
+ 	v, ok := c.params.ComputeTime(now)
+-	if !ok {
+-		// The calibrated computation overflowed. Fall back to the reference
+-		// clock.
++	stale := ok && ReferenceNS(v)-c.params.BaseRef > maxExtrapolation
++	if !ok || stale {
++		// The calibrated computation overflowed, or extrapolates past where
++		// regular updates would have recalibrated it: the TSC may have counted
++		// time the reference clock did not, e.g. a host suspend. Fall back to
++		// the reference clock.
+ 		params := c.params
+ 		c.mu.RUnlock()
+ 		c.mu.Lock()
+-		// Reset only if the overflowing calibration is still current.
++		// Reset only if the failed calibration is still current.
+ 		if c.ready && c.params == params {
+-			c.resetLocked("Time computation overflowed. params = %+v, now = %v.", params, now)
++			c.resetLocked("Time computation overflowed or stale. params = %+v, now = %v.", params, now)
+ 		}
+ 		now, err := c.ref.Syscall()
+ 		c.mu.Unlock()
+diff --git a/pkg/sentry/time/calibrated_clock_test.go b/pkg/sentry/time/calibrated_clock_test.go
+index f52aa59..bca9223 100644
+--- a/pkg/sentry/time/calibrated_clock_test.go
++++ b/pkg/sentry/time/calibrated_clock_test.go
+@@ -107,6 +107,41 @@ func TestGetTimeOverflow(t *testing.T) {
+ 	}
+ }
+ 
++func TestGetTimeStaleParams(t *testing.T) {
++	for _, tc := range []struct {
++		name      string
++		elapsed   time.Duration
++		want      int64
++		wantReady bool
++	}{
++		{name: "fresh", elapsed: ApproxUpdateInterval, want: ApproxUpdateInterval.Nanoseconds(), wantReady: true},
++		// The TSC counted a host suspend that the reference clock did not.
++		{name: "suspended", elapsed: time.Hour, want: 123, wantReady: false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			c := newTestCalibratedClock([]sample{{ref: 123}}, []TSCValue{TSCValue(tc.elapsed.Nanoseconds())})
++			c.mu.Lock()
++			c.ready = true
++			c.params = Parameters{Frequency: uint64(time.Second.Nanoseconds())}
++			c.mu.Unlock()
++
++			got, err := c.GetTime()
++			if err != nil {
++				t.Fatalf("GetTime: %v", err)
++			}
++			if got != tc.want {
++				t.Errorf("GetTime = %d, want %d", got, tc.want)
++			}
++			c.mu.RLock()
++			ready := c.ready
++			c.mu.RUnlock()
++			if ready != tc.wantReady {
++				t.Errorf("ready = %t, want %t", ready, tc.wantReady)
++			}
++		})
++	}
++}
++
+ func TestUpdateReportsCalibrationReset(t *testing.T) {
+ 	c := newTestCalibratedClock([]sample{
+ 		{before: 0, after: 1, ref: 0},

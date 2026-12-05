@@ -172,7 +172,10 @@ suspend beat the re-lock, and the box slept running (frozen ~7 min). That parked
 for about 1 s until the normal "Extreme clock error" reset; it lags and never jumps ahead. It needs
 `gdbus`; `dbus-monitor` and `busctl monitor` need root. **Residual:** a clock read in the last second
 before the suspend (a repeating timer, late network traffic) leaves the updater active, and the
-race is back. kib's VM (`kib engine`) avoids the bug entirely: under KVM the guest's TSC and its
+race is back. **Patched at the source too, 2026-12-05:** kib's gVisor build carries
+`host/gvisor/clock-after-suspend-17667.patch` (`microvm.md`, "kib's gVisor patches"); host A/B by
+then: stock froze 3 of ~12 wakes, stuck about as long as it slept, patched 0. The pause and park
+wait stay until the patch has held for a while. kib's VM (`kib engine`) avoids the bug entirely: under KVM the guest's TSC and its
 clock both count host sleep. The broker runs on runc and needs nothing.
 
 **DEAD ENDS:**

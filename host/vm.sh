@@ -7,7 +7,7 @@
 #
 # Reads:  KIB_CONFIG KIB_STATE_ROOT KIB_ROOT HOME LIMA_VM_TYPE LIMA_MOUNT_TYPE
 # Writes: DOCKER_HOST DOCKER_CONFIG (exported) _KIB_ENGINE_VM KIB_HOST_GATEWAY VM_MOUNTS VM_WANT
-#         PATH GVISOR_RUNTIME GVISOR_FLAGS
+#         PATH GVISOR_* GOLANG_IMAGE
 # shellcheck disable=SC2034
 
 KIB_VM_NAME="kib-vm"
@@ -21,10 +21,15 @@ LIMA_VERSION=2.2.1
 DOCKER_VERSION=29.9.3
 BUILDX_VERSION=v0.38.2
 GVISOR_VERSION=20261102.0
+# The go-branch commit of that release, rebuilt with host/gvisor/*.patch (host/gvisor-install.sh).
+GVISOR_COMMIT=cb99234f37b49660cd06b533d654c01bd32c70d5
+GOLANG_IMAGE=golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
 # One dentry cache per box, not per mount: each entry is a host fd (microvm.md, /proc walkers).
 GVISOR_FLAGS="--oci-seccomp --dcache=100"
-# Versioned, so a bump installs beside the old one; Docker reads flags only then: bump the -N too.
-GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-3"
+# Versioned, so a bump installs beside the old one; Docker reads flags only then. Bump the -N on
+# any change to the flags, the commit or host/gvisor/.
+GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-5"
+GVISOR_BUILD="${GVISOR_RUNTIME#kib-gvisor-}" # its install dir's name
 
 # ~/.claude, then kib's own dirs, each at its own path; never ~ itself or a project, so ~/.ssh,
 # ~/.aws and every raw project stay out of the VM. A dir inside one already listed shares its mount.
@@ -176,31 +181,19 @@ os.replace(p + ".kib", p)' # renamed in: a cut-off write would leave Docker unab
         || die "could not move the VM's Docker to classic storage (log: $KIB_STATE_ROOT/vm.log)."
 }
 
-# gVisor into the VM once per pin: the release tarball (runsc needs its gvisor-bin/ beside it),
-# checked against the sha512 pinned here, then registered with Docker.
+# kib's gVisor into the VM once per build (host/gvisor-install.sh), then registered with Docker.
+# A finished build serves live boxes' old runtime: re-register it, never replace it.
 _vm_gvisor() {
-    local sha log="$KIB_STATE_ROOT/vm.log"
     ! _vm_has_gvisor || return 0
-    sha="$(_gvisor_sha)"
-    echo "🛡️  kib: installing gVisor $GVISOR_VERSION into its VM (one time)…" >&2
-    # The VM has no bzip2; python3 unpacks it. No && chains: set -e stops at the first failure.
-    # A runsc that runs serves live boxes' old runtime: re-register it, never replace it.
     # shellcheck disable=SC2016 # the VM's shell expands them
-    vm_root sh -c 'set -e
-        d=/opt/kib-gvisor/$1
-        if ! "$d/runsc" --version >/dev/null 2>&1; then
-            rm -rf "$d" && mkdir -p "$d" && cd "$d"
-            curl -fsSLO "https://storage.googleapis.com/gvisor/releases/release/$1/$(uname -m)/gvisor.tar.bz2"
-            echo "$2  gvisor.tar.bz2" | sha512sum -c --quiet
-            python3 -c "import tarfile; tarfile.open(\"gvisor.tar.bz2\").extractall(filter=\"data\")"
-            rm gvisor.tar.bz2
-        fi
-        cd "$d"
-        ./runsc install --runtime="$4" -- $3
-        systemctl reload docker' _ "$GVISOR_VERSION" "$sha" "$GVISOR_FLAGS" "$GVISOR_RUNTIME" >"$log" 2>&1 || {
-        tail -n 20 "$log" >&2
-        die "could not install gVisor into the VM (full log: $log)."
-    }
+    _dots "building gVisor $GVISOR_BUILD in its VM (one time, a few minutes)" \
+        vm_root sh -c 'set -e
+        bash "$1" "/opt/kib-gvisor/$2" "$3" "$4" "$5" "$6"
+        cd "/opt/kib-gvisor/$2"
+        ./runsc install --runtime="$8" -- $7
+        systemctl reload docker' _ "$KIB_ROOT/host/gvisor-install.sh" "$GVISOR_BUILD" \
+        "$GVISOR_VERSION" "$(_gvisor_sha)" "$GVISOR_COMMIT" "$GOLANG_IMAGE" "$GVISOR_FLAGS" \
+        "$GVISOR_RUNTIME" || die "could not install gVisor into the VM (full log: $KIB_STATE_ROOT/vm.log)."
     wait_until 50 0.2 _vm_has_gvisor \
         || die "Docker in the VM never listed gVisor (runtime $GVISOR_RUNTIME)."
 }
@@ -331,7 +324,7 @@ _in_engine() { if engine_lima; then vm_root "$@"; else "$@"; fi; }
 # runs with --ignore-cgroups, rootless Docker's only way to run it, so boxes have no memory or
 # CPU limits. The view is a host FUSE mount, since rootless Docker cannot mount NFS.
 # (PLAN_NFS_VIEW.md Tests 11–12)
-GVISOR_HOST_DIR="$KIB_HOST_ONLY/gvisor/$GVISOR_VERSION"
+GVISOR_HOST_DIR="$KIB_HOST_ONLY/gvisor/$GVISOR_BUILD"
 _rootless_docker() { docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; }
 
 rootless_use() {
@@ -343,25 +336,24 @@ rootless_use() {
     _vm_has_gvisor || _rootless_gvisor
 }
 
-# gVisor into rootless Docker once per pin, after one prompt: it edits the user's Docker config.
+# kib's gVisor into rootless Docker once per build, after one prompt: it edits the user's Docker
+# config.
 # HUP to dockerd alone; signalling the whole user unit takes containerd down with it.
 _rootless_gvisor() {
-    local a pid cfg="$HOME/.config/docker/daemon.json" tgz="$GVISOR_HOST_DIR/gvisor.tar.bz2"
-    printf '🛡️  kib: no-VM mode adds gVisor (%s) to %s and reloads Docker. Go ahead? [y/N] ' \
+    local a pid cfg="$HOME/.config/docker/daemon.json"
+    printf '🛡️  kib: no-VM mode builds gVisor (%s, a few minutes), adds it to %s and reloads Docker. Go ahead? [y/N] ' \
         "$GVISOR_RUNTIME" "$cfg" >&2
     if [ "${_KIB_CONSENTED:-0}" = 1 ]; then a=y && echo y >&2; else { [ -t 0 ] && read -r a; } || true; fi
     case "$a" in [yY]*) ;; *) die "gVisor is not set up for rootless Docker." \
         "To pick another way to run boxes: kib engine" ;; esac
-    mkdir -p "$GVISOR_HOST_DIR" "${cfg%/*}"
+    mkdir -p "${cfg%/*}"
     # shellcheck disable=SC2086 # GVISOR_FLAGS is a word list
-    if ! { "$GVISOR_HOST_DIR/runsc" --version >/dev/null 2>&1 || { curl -fsSL -o "$tgz" \
-        "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_VERSION/$(uname -m)/gvisor.tar.bz2" \
-        && [ "$(sha512_file "$tgz")" = "$(_gvisor_sha)" ] && tar -xjf "$tgz" -C "$GVISOR_HOST_DIR"; }; } \
+    if ! bash "$KIB_ROOT/host/gvisor-install.sh" "$GVISOR_HOST_DIR" "$GVISOR_VERSION" "$(_gvisor_sha)" \
+        "$GVISOR_COMMIT" "$GOLANG_IMAGE" \
         || ! "$GVISOR_HOST_DIR/runsc" install --config_file="$cfg" --runtime="$GVISOR_RUNTIME" \
             -- $GVISOR_FLAGS --ignore-cgroups >/dev/null; then
-        die "could not install gVisor $GVISOR_VERSION for rootless Docker."
+        die "could not install gVisor $GVISOR_BUILD for rootless Docker."
     fi
-    rm -f "$tgz"
     pid="$(pgrep -u "$(id -u)" -x dockerd)" || die "no rootless dockerd to reload; restart it, then retry."
     kill -HUP "$pid"
     wait_until 50 0.2 _vm_has_gvisor || die "rootless Docker never listed gVisor ($GVISOR_RUNTIME)."

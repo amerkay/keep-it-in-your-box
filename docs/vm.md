@@ -6,7 +6,7 @@ kib runs every box on [gVisor](https://gvisor.dev). On macOS, and on Linux witho
 
 The first `kib` asks once to install what is missing into `~/.local`, no sudo: Lima, the `docker`
 command and `docker buildx`. Each download is checked against a checksum pinned in kib. Then it
-creates the VM, installs gVisor into it (also pinned) and, on macOS, bindfs, and builds the image there. That takes a
+creates the VM, builds kib's gVisor into it (pinned, a few minutes) and, on macOS, bindfs, and builds the image there. That takes a
 few minutes.
 
 For the VM, Linux also needs QEMU, KVM and virtiofsd, once, with sudo:
@@ -67,7 +67,7 @@ that size.
 
 ## No-VM mode (Linux default)
 
-If [rootless Docker](https://docs.docker.com/engine/security/rootless/) is running, kib uses it instead of the VM, with no setting needed. The first `kib` asks once to add gVisor to `~/.config/docker/daemon.json` and reloads Docker.
+If [rootless Docker](https://docs.docker.com/engine/security/rootless/) is running, kib uses it instead of the VM, with no setting needed. The first `kib` asks once, then builds kib's gVisor (a few minutes), adds it to `~/.config/docker/daemon.json` and reloads Docker.
 
 Otherwise the first `kib` shows a menu (↑/↓, Enter), and `kib engine` shows it again later:
 
@@ -77,7 +77,7 @@ Otherwise the first `kib` shows a menu (↑/↓, Enter), and `kib engine` shows 
 | Your Docker + gVisor | fastest; an escape lands as root | starts if gVisor is registered, else prints the sudo steps and quits |
 | kib's VM | slowest on Linux | starts (Lima installs into `~/.local`), else prints the QEMU steps and quits |
 
-**kib never runs `sudo`.** Steps it prints are yours to paste; the pick is saved in `~/.keep-it-in-your-box/config`, so the next `kib` just starts. On your own rootful Docker the box runs as you, boxes keep their memory and CPU limits, and each launch says rootless is safer. Its one-time steps register a pinned, checksummed gVisor in `/opt/kib-gvisor` and set `user_allow_other` in `/etc/fuse.conf`, so root's Docker can read kib's redaction view.
+**kib never runs `sudo`.** Steps it prints are yours to paste; the pick is saved in `~/.keep-it-in-your-box/config`, so the next `kib` just starts. On your own rootful Docker the box runs as you, boxes keep their memory and CPU limits, and each launch says rootless is safer. Its one-time steps build kib's gVisor in `/opt/kib-gvisor` (Google's checksummed release, with `runsc` rebuilt from source plus kib's patches) and register it, and set `user_allow_other` in `/etc/fuse.conf`, so root's Docker can read kib's redaction view.
 
 With rootless Docker, what changes:
 

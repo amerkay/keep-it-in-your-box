@@ -324,5 +324,15 @@ case "$_vm_case" in
     *) fail "disk cleanup output or stamps are wrong" "$_vm_case" ;;
 esac
 
+# host/gvisor-install.sh: a finished build is reused as is; a failed one is never marked finished,
+# so the next launch rebuilds instead of registering a half-built runsc.
+mkdir -p "$_vm_dir/gv/built" "$_vm_dir/gvbin" && touch "$_vm_dir/gv/built/.kib-built"
+printf '#!/bin/sh\nexit 22\n' >"$_vm_dir/gvbin/curl" && chmod +x "$_vm_dir/gvbin/curl"
+_vm_gv() { PATH="$_vm_dir/gvbin:$PATH" bash "$KIB_ROOT/host/gvisor-install.sh" "$_vm_dir/gv/$1" r s c i 2>/dev/null; }
+is "gvisor-install: a finished build is kept, nothing downloaded" "ok marked" \
+    "$(_vm_gv built && echo ok || echo failed) $([ -e "$_vm_dir/gv/built/.kib-built" ] && echo marked)"
+is "gvisor-install: a failed download leaves no finished marker" "failed unmarked" \
+    "$(_vm_gv new && echo ok || echo failed) $([ -e "$_vm_dir/gv/new/.kib-built" ] && echo marked || echo unmarked)"
+
 rm -rf "$_vm_dir"
 unset _vm_dir _vm_spec _vm_grow _vm_h _vm_tag _vm_sid _vm_case _vm_want
