@@ -150,6 +150,10 @@ those alternatives is a dead end below.
   opt-out (anthropics/claude-code#21432); there is no Linux equivalent, which is why the guard
   carries the whole job here.
 
+## Laptop power for the box
+
+gVisor hides `/sys/class/power_supply`, so the guard publishes it: every 30 s `host_power` (sysfs on Linux, `pmset -g batt` on macOS) is written, on change only, to `$st.power/state`, mounted `:ro` at `/run/kib/power`. Never into the rw sleep tree: a host write there follows any symlink the box planted (the clipboard-spool trap). `guest/policy/power-hook.sh` puts one line in Claude's context at every SessionStart and on each battery ⇄ AC switch; the percentage alone moving stays silent.
+
 ## gVisor boxes freeze after a host sleep (no-VM engines)
 
 **Bug (gVisor #17667; 20261102.0 and 20261109.0):** the TSC keeps counting through

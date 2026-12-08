@@ -66,6 +66,8 @@ KIB_SLEEP_HOOK_FILE_HOST="$KIB_ROOT/guest/policy/sleep-hook.py"
 KIB_SLEEP_HOOK_CPATH="/etc/claude-code/sleep-hook.py"
 KIB_MANAGED_FILE_HOST="$KIB_ROOT/guest/policy/managed-settings.json"
 KIB_MANAGED_CPATH="/etc/claude-code/managed-settings.json"
+KIB_POWER_HOOK_FILE_HOST="$KIB_ROOT/guest/policy/power-hook.sh"
+KIB_POWER_HOOK_CPATH="/etc/claude-code/power-hook.sh"
 
 add_policy_args() {
     # Fail closed: a box whose agent never sees the sandbox rules is the one case where
@@ -77,9 +79,11 @@ add_policy_args() {
     # WARN, not die, unlike the policy above: the session itself is fine without these, and
     # nothing is left unguarded — only the machine's sleep behaviour degrades. The guard has no
     # fallback by design, so be explicit about what that costs rather than implying it copes.
-    if [ -f "$KIB_SLEEP_HOOK_FILE_HOST" ] && [ -f "$KIB_MANAGED_FILE_HOST" ]; then
+    if [ -f "$KIB_SLEEP_HOOK_FILE_HOST" ] && [ -f "$KIB_MANAGED_FILE_HOST" ] \
+        && [ -f "$KIB_POWER_HOOK_FILE_HOST" ]; then
         ARGS+=(-v "$KIB_SLEEP_HOOK_FILE_HOST:$KIB_SLEEP_HOOK_CPATH:ro")
         ARGS+=(-v "$KIB_MANAGED_FILE_HOST:$KIB_MANAGED_CPATH:ro")
+        ARGS+=(-v "$KIB_POWER_HOOK_FILE_HOST:$KIB_POWER_HOOK_CPATH:ro")
     else
         warn "missing the sleep-guard hook files under $KIB_ROOT/guest/policy —" \
             "this session publishes no activity state, so the machine may go to sleep while" \

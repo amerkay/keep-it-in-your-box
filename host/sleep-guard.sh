@@ -12,25 +12,26 @@
 # and the machine slept mid-work; and a question waiting on the user looks exactly like a long
 # think, so it either pinned the machine awake or slept mid-turn depending on the threshold.
 #
-# The poll costs one stat of a marker tree — no subprocess, no `docker exec`, no CLI call. That
-# is deliberate and load-bearing: byte sampling, transcript mtime and `claude agents --json`
-# were each tried and each dropped (sleep-guard.md), and a power-saving daemon that forks every
-# 3s is working against itself. There is no fallback: markers or nothing.
+# The poll costs one stat of a marker tree, plus a power read every 30 s — no `docker exec`, no
+# CLI call. That is deliberate and load-bearing: byte sampling, transcript mtime and
+# `claude agents --json` were each tried and each dropped (sleep-guard.md), and a power-saving
+# daemon that forks every 3s is working against itself. There is no fallback: markers or nothing.
 #
 # Scoped to one terminal's session by KIB_SESSION_TAG, which the hook inherits from the
 # session's environ: one container serves every terminal, so a container-wide state would have
 # three tabs take three locks for one tab's work.
 #
-# Usage: sleep-guard.sh <container-name> <session-tag> <state-root>
+# Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>
 #   SLEEP_GUARD_GRACE=1        seconds of quiet before releasing the inhibitor
 #   SLEEP_GUARD_DEBUG=1         print every sample
 #   SLEEP_GUARD_LID_SUSPEND=1   (LINUX) suspend on going idle with the lid shut; 0 disables
 #   SLEEP_GUARD_SETTLE=1       (LINUX) seconds after a resume before a re-suspend is allowed;
 #                               a tighter cycle wedges AMD s2idle
 
-CONTAINER="${1:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root>}"
-TAG="${2:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root>}"
-STATE_ROOT="${3:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root>}"
+CONTAINER="${1:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>}"
+TAG="${2:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>}"
+STATE_ROOT="${3:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>}"
+POWER_DIR="${4:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>}"
 # Names this box in the desktop's "blocking sleep" popup. The guard is backgrounded from
 # kib_run_session, so $PWD is the project — the same directory the box is mounted at.
 PROJECT_NAME="$(basename "$PWD")"
@@ -63,6 +64,18 @@ AWAKE_SINCE=0 # epoch of the last resume (or 0 = never suspended since start); g
 LAST_LOOP=0   # epoch of the previous loop iteration; a jump >> POLL means we were suspended
 STARTED=$(date +%s)
 WARNED=0
+LOOPS=0
+LAST_POWER=""
+
+# The laptop's power state for the box, read :ro at /run/kib/power/state. Never into the rw
+# sleep tree: a host write there could follow a symlink the box planted. Rewritten on change only.
+publish_power() {
+    local now
+    now="$(host_power)"
+    [ "$now" = "$LAST_POWER" ] && return
+    LAST_POWER="$now"
+    printf '%s\n' "$now" >"$POWER_DIR/.state.$$" && mv -f "$POWER_DIR/.state.$$" "$POWER_DIR/state"
+}
 
 release_lock() {
     if [ -n "$INHIBIT_PID" ] && kill -0 "$INHIBIT_PID" 2>/dev/null; then
@@ -155,6 +168,9 @@ while docker inspect "$CONTAINER" &>/dev/null; do
         [ "$DEBUG" = 1 ] && echo "[sleep-guard] resume detected (slept $((NOW - LAST_LOOP))s) — settling ${SETTLE}s before any re-suspend" >&2
     fi
     LAST_LOOP=$NOW
+    # Every 30 s: macOS forks `pmset` to read it.
+    [ $((LOOPS % 10)) -eq 0 ] && publish_power
+    LOOPS=$((LOOPS + 1))
 
     STATE="$(kib_session_state "$STATE_ROOT" "$TAG")"
 

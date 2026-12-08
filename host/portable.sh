@@ -210,6 +210,31 @@ notify_desktop() {
     fi
 }
 
+# ── Laptop power, for the box ─────────────────────────────────────
+# "on battery, 63%" or "plugged in, 80%"; nothing without a battery. Only Discharging counts
+# as battery: on AC, Linux also reports Full, Not charging or Unknown.
+KIB_POWER_SUPPLY=/sys/class/power_supply
+host_power() {
+    local out="" status="" percent="" battery
+    if [ "$KIB_OS" = darwin ]; then
+        out="$(pmset -g batt 2>/dev/null)"
+        case "$out" in *InternalBattery*) ;; *) return 0 ;; esac
+        percent="${out%%%*}" # digits just before the first %
+        percent="${percent##*[!0-9]}"
+        case "$out" in *"'Battery Power'"*) status=Discharging ;; esac
+    else
+        for battery in "$KIB_POWER_SUPPLY"/BAT*; do
+            { read -r status <"$battery/status" && read -r percent <"$battery/capacity"; } \
+                2>/dev/null && break
+            percent=""
+        done
+    fi
+    [ -n "$percent" ] || return 0
+    if [ "$status" = Discharging ]; then echo "on battery, $percent%"; else
+        echo "plugged in, $percent%"
+    fi
+}
+
 # ── Is there a `claude` on the HOST? ──────────────────────────────
 # Prints its path, or nothing. The shared ~/.claude trees load in every project's box AND in a
 # native host `claude` — and only that second reader is unsandboxed, so it is the difference

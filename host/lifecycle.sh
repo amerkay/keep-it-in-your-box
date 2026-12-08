@@ -10,7 +10,7 @@
 #
 # Reads:  KIB_ROOT IMAGE_NAME and the globals host/config.sh sets
 # Writes: PROJ_HASH CNAME VIEW_STATE VIEW_MNT PATTERNS_STATE
-#         RESOLV_STATE CLIP_STATE CLIP_HOST SLEEP_STATE SLEEP_STATE_CPATH
+#         RESOLV_STATE CLIP_STATE CLIP_HOST SLEEP_STATE SLEEP_STATE_CPATH POWER_STATE
 #         CRED_WITNESS SESSION_CDIR SHARED_CDIR SHARED_ASSET_CDIR
 #         TRANSCRIPTS_CPATH BROKER_CNAME BROKER_NET BROKER_DIR BROKER_OUT
 #         BROKER_HASH BROKER_ENABLED REDACTION_ARGS ARGS
@@ -55,6 +55,8 @@ kib_identity() {
     # one is bind-mounted rw (the hook has to write it), so the guard only ever tests EXISTENCE
     # of a marker, never reads content. (sleep-guard.md)
     SLEEP_STATE="$st.sleep"
+    # The laptop's power state: written by the sleep guard, mounted :ro for the box.
+    POWER_STATE="$st.power"
     # Written at creation when the box got the REAL credential. A host-side FILE, not a shell
     # variable: the last terminal out often merely ATTACHED and never ran stage_credential, so
     # a per-process flag would skip merge_out_credential and leave canonical holding a token
@@ -95,6 +97,7 @@ PLACEHOLDER_CRED_CPATH=/run/kib/placeholder-cred
 # A SIBLING of the binds above, never nested inside one — Docker Desktop aborts the whole
 # `docker run` on a bind whose destination sits inside another's. (macos.md)
 SLEEP_STATE_CPATH=/run/kib/sleep
+POWER_STATE_CPATH=/run/kib/power
 
 container_running() { [ -n "$(docker ps -q -f "name=^${CNAME}$" 2>/dev/null)" ]; }
 broker_running() { [ -n "$(docker ps -q -f "name=^${BROKER_CNAME}$" 2>/dev/null)" ]; }
@@ -204,6 +207,7 @@ start_container() {
         # rw is the whole point and is safe here because the guard only tests marker EXISTENCE —
         # it never opens one, so there is nothing for a planted symlink to redirect into.
         -v "$SLEEP_STATE:$SLEEP_STATE_CPATH"
+        -v "$POWER_STATE:$POWER_STATE_CPATH:ro"
 
         # config (+ .claude.json) resolve to the per-project session dir; the credential store
         # to the shared-assembly dir.
@@ -410,7 +414,7 @@ kib_prepare_session() {
     mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
     # Must exist before the container is created: docker would otherwise make the mountpoint
     # itself, ROOT-owned, and the hook (running as the host uid) could never write a marker.
-    mkdir -p "$SLEEP_STATE" && chmod 700 "$SLEEP_STATE"
+    mkdir -p "$SLEEP_STATE" "$POWER_STATE" && chmod 700 "$SLEEP_STATE" "$POWER_STATE"
     validate_shared_settings
     report_shared_asset_writes
     warn_host_claude
@@ -540,7 +544,8 @@ kib_run_session() {
 
     # 200>&- / 201>&-: the guard must not inherit our lock fds. A guard outliving kib would
     # keep holding the project's shared lock and stop the container from ever being torn down.
-    "$KIB_ROOT/host/sleep-guard.sh" "$CNAME" "$SESSION_TAG" "$SLEEP_STATE" 200>&- 201>&- 205>&- &
+    "$KIB_ROOT/host/sleep-guard.sh" "$CNAME" "$SESSION_TAG" "$SLEEP_STATE" "$POWER_STATE" \
+        200>&- 201>&- 205>&- &
     SLEEP_GUARD_PID=$!
     # gVisor on the host clock freezes a box's timeouts after a sleep unless it slept paused.
     # The VM's kernel counts host sleep, so its boxes need nothing. (sleep-guard.md)

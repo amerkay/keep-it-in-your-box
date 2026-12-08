@@ -381,3 +381,20 @@ else
 fi
 rm -rf "$ld_t"
 unset ld_t ld_got
+
+# power-hook.sh: announces at session start, then only when battery ⇄ plugged in flips.
+_ph="$(mktemp -d)"
+_ph_run() { KIB_POWER_FILE="$_ph/state" KIB_SESSION_TAG="t$$" sh guest/policy/power-hook.sh "$@"; }
+rm -f "/tmp/kib-power-seen.t$$"
+is "power hook: silent with no state file" "" "$(_ph_run start)"
+echo "on battery, 63%" >"$_ph/state"
+is "power hook: announces at session start" \
+    "Laptop power: on battery, 63% (live: cat $_ph/state)." "$(_ph_run start)"
+echo "on battery, 61%" >"$_ph/state"
+is "power hook: silent when only the percentage moved" "" "$(_ph_run)"
+echo "plugged in, 61%" >"$_ph/state"
+is "power hook: announces a switch to AC" \
+    "Laptop power: plugged in, 61% (live: cat $_ph/state)." "$(_ph_run)"
+rm -rf "$_ph" "/tmp/kib-power-seen.t$$"
+unset -f _ph_run
+unset _ph
