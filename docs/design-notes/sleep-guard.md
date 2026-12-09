@@ -137,6 +137,9 @@ those alternatives is a dead end below.
 - **Screen off while blocking a lid close:** the blocked suspend leaves the panel lit in a shut
   lid, so while the lock is held, lid shut and undocked, the guard runs `kscreen-doctor --dpms
   off` once per close (KDE only; absent elsewhere, silently skipped).
+- **Low battery** (`SLEEP_GUARD_BATTERY_MIN=7`): the lock also blocked KDE's one-shot
+  critical-battery sleep, and the laptop died. On battery at or below it, the guard drops the lock,
+  refuses to re-take it, and suspends once per discharge (a wake at low battery is not re-slept).
 - **Post-resume SETTLE window** (`SLEEP_GUARD_SETTLE=15`): without it the guard re-suspended 273ms
   after wake and wedged AMD s2idle.
 - **DEAD ENDS:** `--what=idle` inhibitor (makes lid-close always suspend, killing running tasks —

@@ -25,6 +25,7 @@
 #   SLEEP_GUARD_GRACE=1        seconds of quiet before releasing the inhibitor
 #   SLEEP_GUARD_DEBUG=1         print every sample
 #   SLEEP_GUARD_LID_SUSPEND=1   (LINUX) suspend on going idle with the lid shut; 0 disables
+#   SLEEP_GUARD_BATTERY_MIN=7   on battery at or below this %, drop the lock and sleep once
 #   SLEEP_GUARD_SETTLE=1       (LINUX) seconds after a resume before a re-suspend is allowed;
 #                               a tighter cycle wedges AMD s2idle
 
@@ -39,6 +40,7 @@ POLL=3
 GRACE="${SLEEP_GUARD_GRACE:-30}"
 DEBUG="${SLEEP_GUARD_DEBUG:-0}"
 LID_SUSPEND="${SLEEP_GUARD_LID_SUSPEND:-1}"
+BATTERY_MIN="${SLEEP_GUARD_BATTERY_MIN:-7}"
 SETTLE="${SLEEP_GUARD_SETTLE:-15}" # (LINUX) after a resume, stay awake this long before re-suspending
 # The guard is launched BEFORE the session it watches, so the markers are legitimately absent
 # for the first few seconds of every launch. Warn only once that window has passed, or the
@@ -66,6 +68,7 @@ STARTED=$(date +%s)
 WARNED=0
 LOOPS=0
 LAST_POWER=""
+LOW_SLEPT=0 # 1 once we slept for this discharge; waking at low battery must not re-sleep
 
 # The laptop's power state for the box, read :ro at /run/kib/power/state. Never into the rw
 # sleep tree: a host write there could follow a symlink the box planted. Rewritten on change only.
@@ -75,6 +78,12 @@ publish_power() {
     [ "$now" = "$LAST_POWER" ] && return
     LAST_POWER="$now"
     printf '%s\n' "$now" >"$POWER_DIR/.state.$$" && mv -f "$POWER_DIR/.state.$$" "$POWER_DIR/state"
+}
+
+# A held lock also blocks KDE's one-shot critical-battery sleep, which ran the laptop flat.
+battery_low() {
+    local percent="${LAST_POWER##* }"
+    case "$LAST_POWER" in "on battery, "*) [ "${percent%\%}" -le "$BATTERY_MIN" ] ;; *) return 1 ;; esac
 }
 
 release_lock() {
@@ -137,6 +146,10 @@ suspend_if_lid_shut() {
     external_display && return
     other_kib_working && return
     [ "$DEBUG" = 1 ] && echo "[sleep-guard] idle + lid shut, no external display or other session — suspending" >&2
+    suspend_now
+}
+suspend_now() {
+    is_macos && return
     # Sibling guards can reach here on the same idle tick, each seeing no *other* lock.
     # logind honours the first and answers the rest "Action suspend already in progress,
     # refusing" — expected, so swallow it rather than leak it into the session's terminal.
@@ -159,6 +172,9 @@ screen_off_if_lid_shut() {
     SCREEN_OFF=1
     kscreen-doctor --dpms off >/dev/null 2>&1 || true
 }
+
+# False for SETTLE seconds after a resume: re-suspending sooner wedges AMD s2idle.
+settled() { [ "$AWAKE_SINCE" -eq 0 ] || [ $((NOW - AWAKE_SINCE)) -ge "$SETTLE" ]; }
 
 trap 'release_lock; exit 0' EXIT INT TERM
 
@@ -205,13 +221,24 @@ while docker inspect "$CONTAINER" &>/dev/null; do
     [ "$DEBUG" = 1 ] \
         && echo "[sleep-guard] state=${STATE} inhibit=${INHIBIT_PID:-none}" >&2
 
+    if battery_low; then
+        release_lock
+        if [ "$LOW_SLEPT" = 0 ] && settled; then
+            LOW_SLEPT=1
+            [ "$DEBUG" = 1 ] && echo "[sleep-guard] battery at $LAST_POWER — suspending" >&2
+            suspend_now
+        fi
+    else
+        LOW_SLEPT=0
+    fi
+
     if [ "$STATE" = busy ]; then
-        acquire_lock
+        battery_low || acquire_lock
         LAST_ACTIVE=$NOW
     elif [ "$LAST_ACTIVE" -gt 0 ] && [ $((NOW - LAST_ACTIVE)) -ge "$GRACE" ]; then
         release_lock
         # Honour the lid-close we blocked, unless we resumed less than SETTLE ago.
-        if [ "$AWAKE_SINCE" -eq 0 ] || [ $((NOW - AWAKE_SINCE)) -ge "$SETTLE" ]; then
+        if settled; then
             suspend_if_lid_shut
         elif [ "$DEBUG" = 1 ]; then
             echo "[sleep-guard] idle + lid shut, but only $((NOW - AWAKE_SINCE))s since resume (<${SETTLE}s) — deferring suspend" >&2
