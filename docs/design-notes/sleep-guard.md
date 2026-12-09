@@ -134,6 +134,9 @@ those alternatives is a dead end below.
   unambiguous: lid shut (`/proc/acpi/button/lid/*/state`), no external display
   (`/sys/class/drm/*/status`, non-eDP/LVDS/DSI connected → docked, keep working), no other
   `claude-code` inhibitor held. Retries each idle poll.
+- **Screen off while blocking a lid close:** the blocked suspend leaves the panel lit in a shut
+  lid, so while the lock is held, lid shut and undocked, the guard runs `kscreen-doctor --dpms
+  off` once per close (KDE only; absent elsewhere, silently skipped).
 - **Post-resume SETTLE window** (`SLEEP_GUARD_SETTLE=15`): without it the guard re-suspended 273ms
   after wake and wedged AMD s2idle.
 - **DEAD ENDS:** `--what=idle` inhibitor (makes lid-close always suspend, killing running tasks —

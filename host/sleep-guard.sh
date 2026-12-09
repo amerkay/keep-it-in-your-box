@@ -147,6 +147,19 @@ suspend_if_lid_shut() {
     fi
 }
 
+# Our block leaves the panel lit inside a shut lid, so blank it once per close (KDE only).
+SCREEN_OFF=0
+screen_off_if_lid_shut() {
+    is_macos && return
+    if ! lid_closed || external_display; then
+        SCREEN_OFF=0
+        return
+    fi
+    [ -n "$INHIBIT_PID" ] && [ "$SCREEN_OFF" = 0 ] || return
+    SCREEN_OFF=1
+    kscreen-doctor --dpms off >/dev/null 2>&1 || true
+}
+
 trap 'release_lock; exit 0' EXIT INT TERM
 
 # Wait for container to exist (up to 30s)
@@ -204,6 +217,7 @@ while docker inspect "$CONTAINER" &>/dev/null; do
             echo "[sleep-guard] idle + lid shut, but only $((NOW - AWAKE_SINCE))s since resume (<${SETTLE}s) — deferring suspend" >&2
         fi
     fi
+    screen_off_if_lid_shut
 
     sleep "$POLL"
 done
