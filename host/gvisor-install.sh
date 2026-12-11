@@ -15,8 +15,9 @@ echo "1/2 downloading gVisor $release (Google's release, sha512-checked)" >&2
 curl -fL --progress-bar -o gvisor.tar.bz2 \
     "https://storage.googleapis.com/gvisor/releases/release/$release/$(uname -m)/gvisor.tar.bz2"
 echo "$sha  gvisor.tar.bz2" | sha512sum -c --quiet
-# python3, not tar -j: the VM has no bzip2.
-python3 -c 'import tarfile; tarfile.open("gvisor.tar.bz2").extractall(filter="data")'
+# python3, not tar -j: the VM has no bzip2. filter= is 3.12+; older hosts rely on the sha512.
+python3 -c 'import tarfile as t
+t.open("gvisor.tar.bz2").extractall(**({"filter": "data"} if hasattr(t, "data_filter") else {}))'
 rm gvisor.tar.bz2
 
 echo "2/2 rebuilding runsc and its sentry with kib's patches (a few minutes, once per pin)" >&2
@@ -37,4 +38,5 @@ docker run --rm -e CGO_ENABLED=0 -v "$dir:/out" -v "$patches:/patches:ro" "$imag
     build runsc /out/runsc ./runsc
     build sentry /out/gvisor-bin/gvisor_sentry ./runsc/cmd/sentry' \
     _ "$commit" >&2
+docker rmi "$image" >/dev/null 2>&1 || true # ~1 GB, needed again only at the next pin
 touch "$finished"

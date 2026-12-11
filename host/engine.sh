@@ -109,7 +109,7 @@ _rootful_steps() {
         "#    with runsc rebuilt from source plus kib's patches ($KIB_ROOT/host/gvisor/)." \
         "#    Root-owned, so nothing you run without sudo can swap the binary. A few minutes." \
         "#    Read the script first: $KIB_ROOT/host/gvisor-install.sh" \
-        "sudo bash $KIB_ROOT/host/gvisor-install.sh $d $GVISOR_VERSION \\" \
+        "sudo bash $(printf %q "$KIB_ROOT/host/gvisor-install.sh") $d $GVISOR_VERSION \\" \
         "    $(_gvisor_sha) \\" \
         "    $GVISOR_COMMIT \\" \
         "    $GOLANG_IMAGE" \

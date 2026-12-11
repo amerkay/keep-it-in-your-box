@@ -214,8 +214,9 @@ notify_desktop() {
 # "on battery, 63%" or "plugged in, 80%"; nothing without a battery. Only Discharging counts
 # as battery: on AC, Linux also reports Full, Not charging or Unknown.
 KIB_POWER_SUPPLY=/sys/class/power_supply
-host_power() {
+host_power() { # sets HOST_POWER: the sleep guard calls it on a timer, so no subshell
     local out="" status="" percent="" battery
+    HOST_POWER=""
     if [ "$KIB_OS" = darwin ]; then
         out="$(pmset -g batt 2>/dev/null)"
         case "$out" in *InternalBattery*) ;; *) return 0 ;; esac
@@ -230,8 +231,8 @@ host_power() {
         done
     fi
     [ -n "$percent" ] || return 0
-    if [ "$status" = Discharging ]; then echo "on battery, $percent%"; else
-        echo "plugged in, $percent%"
+    if [ "$status" = Discharging ]; then HOST_POWER="on battery, $percent%"; else
+        HOST_POWER="plugged in, $percent%"
     fi
 }
 

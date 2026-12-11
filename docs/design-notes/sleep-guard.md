@@ -31,6 +31,7 @@ already carries the sandbox `CLAUDE.md`. The hook writes marker files into `$SLE
       <root>/<tag>/agents/<id>   one file per live subagent
 
       <root>/<tag>/tools/<id>.<min>  one tool call in flight (PreToolUse → PostToolUse*)
+      <root>/<tag>/tools/<task>.2    one background shell, kept warm by an in-box watcher
 
       BUSY := (turn AND NOT wait) OR any agents/* OR any tools/* — each counted only while
               younger than ITS OWN window: turn 2 min, agents 15, a tool call its own timeout
@@ -119,6 +120,7 @@ those alternatives is a dead end below.
   own live turn); and a host-side grep of that file is worse than any in-box reader, since it
   puts conversation content on a second channel through the box↔host boundary and drags
   `$SESSION_BASE` plus a session-id→path translation into the guard.
+- **A background shell** (`run_in_background`) fires its PostToolUse at launch, so its tool marker was gone at once and the machine slept mid-job; a subagent's too, since its `SubagentStop` fires while that shell still runs. The hook now marks it `tools/<task>.2` and double-forks a watcher that refreshes the marker every 30 s while some process other than Claude (the hook's ancestors) holds the task's output file open. It lets go after **15 min with no output** (an idle dev server) or **1 h** from launch (a server that keeps logging). A dead watcher's marker expires in 2 min.
 - **A subagent's own tool calls** carry `agent_id` and share the parent's `session_id`, so the hook
   ignores every event that carries one except `SubagentStart`/`SubagentStop`. Otherwise a subagent's
   `PostToolUse` would clear a `wait` the user is still sitting on.
@@ -137,9 +139,7 @@ those alternatives is a dead end below.
 - **Screen off while blocking a lid close:** the blocked suspend leaves the panel lit in a shut
   lid, so while the lock is held, lid shut and undocked, the guard runs `kscreen-doctor --dpms
   off` once per close (KDE only; absent elsewhere, silently skipped).
-- **Low battery** (`SLEEP_GUARD_BATTERY_MIN=7`): the lock also blocked KDE's one-shot
-  critical-battery sleep, and the laptop died. On battery at or below it, the guard drops the lock,
-  refuses to re-take it, and suspends once per discharge (a wake at low battery is not re-slept).
+- **Low battery** (`SLEEP_GUARD_BATTERY_MIN=7`): the lock also blocked KDE's one-shot critical-battery sleep, and the laptop died. At or below it on battery, the guard drops the lock and never re-takes it. Lid open, that is all: the desktop's own critical action sits below the floor. Lid shut and undocked, our lock swallowed logind's one-shot lid suspend, so the guard re-issues it once per discharge. A guard suspends only for a discharge it saw begin, so a new terminal at low battery, or a sibling guard after a wake, never puts the machine to sleep.
 - **Post-resume SETTLE window** (`SLEEP_GUARD_SETTLE=15`): without it the guard re-suspended 273ms
   after wake and wedged AMD s2idle.
 - **DEAD ENDS:** `--what=idle` inhibitor (makes lid-close always suspend, killing running tasks —

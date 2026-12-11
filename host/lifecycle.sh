@@ -415,6 +415,8 @@ kib_prepare_session() {
     # Must exist before the container is created: docker would otherwise make the mountpoint
     # itself, ROOT-owned, and the hook (running as the host uid) could never write a marker.
     mkdir -p "$SLEEP_STATE" "$POWER_STATE" && chmod 700 "$SLEEP_STATE" "$POWER_STATE"
+    # Fresh before SessionStart reads it: the guard's first publish comes after the box is up.
+    host_power && printf '%s\n' "$HOST_POWER" >"$POWER_STATE/state"
     validate_shared_settings
     report_shared_asset_writes
     warn_host_claude

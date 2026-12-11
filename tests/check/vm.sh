@@ -94,6 +94,9 @@ case "$(cat "$_vm_dir/runtimes")" in
     kib-gvisor-*) pass "the runtime is named for its pin, so a bump installs beside the old one" ;;
     *) fail "unexpected gVisor runtime name" "$(cat "$_vm_dir/runtimes")" ;;
 esac
+_vm_t_patches() { [ "$GVISOR_PATCHES" = "$(hash8 "$(cat "$KIB_ROOT"/host/gvisor/*.patch)")" ] && echo same; }
+is "host/gvisor/ unchanged since the last -N bump (bump it, then GVISOR_PATCHES)" same \
+    "$(_vm_run "$PATH" _vm_t_patches | tail -1)"
 is "the VM's runsc install carries GVISOR_FLAGS" dcache "$(cat "$_vm_dir/flags" 2>/dev/null)"
 is "Linux: no bindfs, virtiofsd passes the real owners" "no" \
     "$([ -e "$_vm_dir/bindfs" ] && echo yes || echo no)"

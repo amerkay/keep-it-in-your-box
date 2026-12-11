@@ -31,8 +31,11 @@ walk "all" "${all_dirs[@]}"
 walk "no-stubs" $other_dirs
 
 step 4 "Ask kded6 to run one inotify refresh, timed (gives up at 25 s)"
+# Calling /modules/inotify loads the module on demand, so never call it when it is not loaded.
 start=$SECONDS
-if busctl --user --timeout=25 call org.kde.kded6 /modules/inotify org.kde.inotify refresh; then
+if ! busctl --user --timeout=5 call org.kde.kded6 /kded org.kde.kded6 loadedModules | grep -qw '"inotify"'; then
+    echo "  inotify module not loaded (or kded6 did not answer) — skipping the refresh"
+elif busctl --user --timeout=25 call org.kde.kded6 /modules/inotify org.kde.inotify refresh; then
     echo "  refresh took $((SECONDS - start)) s"
 else
     echo "  no reply after $((SECONDS - start)) s: kded6 is still walking."

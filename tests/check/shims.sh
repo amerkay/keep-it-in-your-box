@@ -375,18 +375,18 @@ unset _hcp_off
 # host_power on both paths: macOS's pmset text, Linux's sysfs (faked under KIB_POWER_SUPPLY).
 is "host_power (darwin): on battery" "on battery, 63%" "$(
     pmset() { printf "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t63%%; x\n"; }
-    host_power
+    host_power && printf '%s' "$HOST_POWER"
 )"
 is "host_power (darwin): plugged in" "plugged in, 80%" "$(
     pmset() { printf "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t80%%; charged\n"; }
-    host_power
+    host_power && printf '%s' "$HOST_POWER"
 )"
 is "host_power (darwin): a desktop Mac prints nothing" "" "$(
     pmset() { printf "Now drawing from 'AC Power'\n"; }
-    host_power
+    host_power && printf '%s' "$HOST_POWER"
 )"
 _hp="$(mktemp -d)"
-_hp_linux() { KIB_OS=linux KIB_POWER_SUPPLY="$1" host_power; }
+_hp_linux() { KIB_OS=linux KIB_POWER_SUPPLY="$1" host_power && printf '%s' "$HOST_POWER"; }
 mkdir "$_hp/BAT1" && echo Discharging >"$_hp/BAT1/status" && echo 41 >"$_hp/BAT1/capacity"
 is "host_power (linux): on battery" "on battery, 41%" "$(_hp_linux "$_hp")"
 echo "Not charging" >"$_hp/BAT1/status"

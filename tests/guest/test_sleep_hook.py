@@ -10,7 +10,9 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -92,3 +94,30 @@ def test_a_tool_call_declares_how_long_it_may_stay_silent(hook: ModuleType, tmp_
     fire(hook, "PreToolUse", tool_name="AskUserQuestion", tool_use_id="q", tool_input={})
     assert tools(tmp_path) == ["t2.2"]
     assert (tmp_path / "tag" / "wait").exists()
+
+
+def test_a_background_shell_holds_while_it_runs(
+    hook: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its PostToolUse fires at launch, a subagent's included, so it gets a marker the watcher
+    keeps warm while the output is held open, printed to and young — then removes."""
+    output = tmp_path / "task.output"
+    watched: list[Callable[[], None]] = []
+    monkeypatch.setattr(hook, "_detach", watched.append)
+    monkeypatch.setattr(hook, "BACKGROUND_BEAT_S", 0)
+    response = {"backgroundTaskId": "bg1", "backgroundOutputPath": str(output)}
+    with output.open("w") as held, subprocess.Popen(["sleep", "30"], stdout=held) as shell:
+        fire(hook, "PostToolUse", agent_id="a1", tool_use_id="t", tool_response=response)
+        assert tools(tmp_path) == ["bg1.2"]
+        assert hook._held_open(str(output), skip={str(os.getpid())})
+        shell.kill()
+    assert not hook._held_open(str(output), skip={str(os.getpid())})
+    watched[0]()
+    assert tools(tmp_path) == []
+
+    # Still running but silent for 15 min: an idle dev server, released.
+    fire(hook, "PostToolUse", tool_use_id="t", tool_response=response)
+    os.utime(output, (0, 0))
+    monkeypatch.setattr(hook, "_held_open", lambda *_: True)
+    watched[1]()
+    assert tools(tmp_path) == []

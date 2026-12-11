@@ -68,16 +68,17 @@ STARTED=$(date +%s)
 WARNED=0
 LOOPS=0
 LAST_POWER=""
-LOW_SLEPT=0 # 1 once we slept for this discharge; waking at low battery must not re-sleep
+# 1 = this discharge is handled. Starts at 1: a guard that never saw the battery above the floor
+# (opened at low battery, or woken there) must not suspend the machine.
+LOW_SLEPT=1
 
 # The laptop's power state for the box, read :ro at /run/kib/power/state. Never into the rw
 # sleep tree: a host write there could follow a symlink the box planted. Rewritten on change only.
 publish_power() {
-    local now
-    now="$(host_power)"
-    [ "$now" = "$LAST_POWER" ] && return
-    LAST_POWER="$now"
-    printf '%s\n' "$now" >"$POWER_DIR/.state.$$" && mv -f "$POWER_DIR/.state.$$" "$POWER_DIR/state"
+    host_power
+    [ "$HOST_POWER" = "$LAST_POWER" ] && return
+    LAST_POWER="$HOST_POWER"
+    printf '%s\n' "$LAST_POWER" >"$POWER_DIR/.state.$$" && mv -f "$POWER_DIR/.state.$$" "$POWER_DIR/state"
 }
 
 # A held lock also blocks KDE's one-shot critical-battery sleep, which ran the laptop flat.
@@ -123,8 +124,12 @@ acquire_lock() {
 #   - no *other* kib session still holding a lock.
 # Non-kib block inhibitors are still honoured, and this runs every idle poll, so a blocked
 # attempt simply succeeds once the blocker clears. LINUX ONLY.
-lid_closed() {
-    grep -qi 'closed' /proc/acpi/button/lid/*/state 2>/dev/null
+lid_closed() { # a read, not a grep: this runs every poll
+    local f _label st
+    for f in /proc/acpi/button/lid/*/state; do
+        [ -r "$f" ] && read -r _label st <"$f" 2>/dev/null && [ "$st" = closed ] && return 0
+    done
+    return 1
 }
 external_display() { # any connected output that is not the internal panel
     local f st
@@ -164,11 +169,11 @@ suspend_now() {
 SCREEN_OFF=0
 screen_off_if_lid_shut() {
     is_macos && return
-    if ! lid_closed || external_display; then
+    if [ -z "$INHIBIT_PID" ] || ! lid_closed || external_display; then
         SCREEN_OFF=0
         return
     fi
-    [ -n "$INHIBIT_PID" ] && [ "$SCREEN_OFF" = 0 ] || return
+    [ "$SCREEN_OFF" = 0 ] || return
     SCREEN_OFF=1
     kscreen-doctor --dpms off >/dev/null 2>&1 || true
 }
@@ -194,6 +199,9 @@ while docker inspect "$CONTAINER" &>/dev/null; do
     # we issue ourselves are re-detected here too, so there is no loop.
     if [ "$LAST_LOOP" -gt 0 ] && [ $((NOW - LAST_LOOP)) -gt $((POLL + 5)) ]; then
         AWAKE_SINCE=$NOW
+        # Every guard sees the wake, so a sibling that slept us at low battery is not followed.
+        publish_power
+        battery_low && LOW_SLEPT=1
         [ "$DEBUG" = 1 ] && echo "[sleep-guard] resume detected (slept $((NOW - LAST_LOOP))s) — settling ${SETTLE}s before any re-suspend" >&2
     fi
     LAST_LOOP=$NOW
@@ -221,12 +229,14 @@ while docker inspect "$CONTAINER" &>/dev/null; do
     [ "$DEBUG" = 1 ] \
         && echo "[sleep-guard] state=${STATE} inhibit=${INHIBIT_PID:-none}" >&2
 
+    # Lid open: releasing is enough, the desktop's own critical action fires below our floor.
+    # Lid shut: our lock swallowed logind's one-shot lid suspend, so re-issue it once.
     if battery_low; then
         release_lock
         if [ "$LOW_SLEPT" = 0 ] && settled; then
             LOW_SLEPT=1
-            [ "$DEBUG" = 1 ] && echo "[sleep-guard] battery at $LAST_POWER — suspending" >&2
-            suspend_now
+            [ "$DEBUG" = 1 ] && echo "[sleep-guard] battery at $LAST_POWER — lock released" >&2
+            suspend_if_lid_shut
         fi
     else
         LOW_SLEPT=0

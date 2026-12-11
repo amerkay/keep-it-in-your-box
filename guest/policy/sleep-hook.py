@@ -15,6 +15,7 @@ shared counter would lose updates.
     <root>/<tag>/agents/<id>       one live subagent (SubagentStart → SubagentStop)
     <root>/<tag>/tools/<id>.<min>  one tool call (PreToolUse → PostToolUse*), named with the
                                    minutes it may stay silent
+    <root>/<tag>/tools/<task>.2    one background shell, kept warm by a detached watcher
 
     BUSY := (turn AND NOT wait) OR any agents/* OR any tools/* — each counted only while
             younger than ITS OWN window (host/session-state.sh)
@@ -41,11 +42,16 @@ import math
 import os
 import shutil
 import sys
+import time
+from collections.abc import Callable
 
 ROOT = "/run/kib/sleep"  # kib's own bind; the container path is a constant, not configurable
 DEFAULT_TOOL_MS = 120_000  # Claude's own default tool timeout, for a call that declares none
 MAX_TOOL_MIN = 15  # cap on a declared timeout, so a silly one cannot pin the machine
 BLOCKING_TOOLS = ("AskUserQuestion", "ExitPlanMode")  # the tools that wait on a human
+BACKGROUND_BEAT_S = 30  # well inside the 2-min window its marker is named with
+BACKGROUND_SILENT_S = 15 * 60  # an idle dev server prints nothing; a build does
+BACKGROUND_CAP_S = 60 * 60  # a forgotten server that keeps logging still lets the laptop sleep
 
 
 def _session_dir() -> str | None:
@@ -107,6 +113,80 @@ def _rm_tool(base: str, payload: dict[str, object]) -> None:
             _rm(path)
 
 
+def _ancestors() -> set[str]:
+    """This hook's pid chain up to init. It includes Claude, which may itself hold the file open."""
+    pids, pid = set(), os.getpid()
+    while pid > 1:
+        pids.add(str(pid))
+        with open(f"/proc/{pid}/stat") as stat:
+            pid = int(stat.read().rsplit(")", 1)[1].split()[1])  # the field after state is ppid
+    return pids
+
+
+def _held_open(path: str, skip: set[str]) -> bool:
+    """A background task runs exactly as long as some process outside `skip` holds its output."""
+    for fd in glob.glob("/proc/[0-9]*/fd/*"):
+        try:
+            if fd.split("/")[2] not in skip and os.readlink(fd) == path:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _keep_warm(marker: str, output: str, skip: set[str]) -> None:
+    started = time.time()
+    while True:
+        now = time.time()
+        try:
+            quiet_for = now - os.stat(output).st_mtime
+        except OSError:
+            break
+        if now - started > BACKGROUND_CAP_S or quiet_for > BACKGROUND_SILENT_S:
+            break
+        if not _held_open(output, skip):
+            break
+        try:
+            os.utime(marker, None)  # never re-creates: SessionEnd's rmtree also ends the watch
+        except OSError:
+            return
+        time.sleep(BACKGROUND_BEAT_S)
+    _rm(marker)
+
+
+def _detach(work: Callable[[], None]) -> None:
+    """Double fork onto /dev/null: Claude waits on the hook's stdout and may kill its group."""
+    if os.fork():
+        os.wait()
+        return
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    devnull = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(devnull, fd)
+    try:
+        work()
+    finally:
+        os._exit(0)
+
+
+def _watch_background(base: str, payload: dict[str, object]) -> None:
+    """A background launch's PostToolUse fires at once, so its work needs a marker of its own."""
+    result = payload.get("tool_response")
+    if not isinstance(result, dict):
+        return
+    task = str(result.get("backgroundTaskId") or "").replace("/", "_")
+    output = result.get("backgroundOutputPath")
+    if not task or not isinstance(output, str) or not output.startswith("/"):
+        return
+    marker = os.path.join(base, "tools", f"{task}.2")
+    skip = _ancestors()
+    _touch(marker)
+    output = os.path.realpath(output)  # /proc/<pid>/fd links are always fully resolved
+    _detach(lambda: _keep_warm(marker, output, skip))
+
+
 def main() -> None:
     try:
         payload = json.load(sys.stdin)
@@ -123,6 +203,16 @@ def main() -> None:
     agent_id = payload.get("agent_id")
     agents = os.path.join(base, "agents")
     marker = os.path.join(agents, str(agent_id).replace("/", "_"))
+
+    # Before the subagent return: a subagent's background shell outlives its own SubagentStop.
+    if event == "PostToolUse":
+        try:
+            _watch_background(base, payload)
+        except (
+            OSError,
+            ValueError,
+        ):  # e.g. a parent exited mid-walk; this event's cleanup still runs
+            pass
 
     # A subagent's own tool calls carry agent_id and share the parent's session_id. They must
     # not touch the parent's turn/wait markers — the agents/ files already cover them, and a

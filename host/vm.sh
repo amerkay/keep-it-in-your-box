@@ -27,8 +27,9 @@ GOLANG_IMAGE=golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a31
 # One dentry cache per box, not per mount: each entry is a host fd (microvm.md, /proc walkers).
 GVISOR_FLAGS="--oci-seccomp --dcache=100"
 # Versioned, so a bump installs beside the old one; Docker reads flags only then. Bump the -N on
-# any change to the flags, the commit or host/gvisor/.
+# any change to the flags, the commit or host/gvisor/. Old builds stay: live boxes may run them.
 GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-5"
+GVISOR_PATCHES=211b411d                      # hash8 of host/gvisor/*.patch; tests/check/vm.sh fails until -N is bumped
 GVISOR_BUILD="${GVISOR_RUNTIME#kib-gvisor-}" # its install dir's name
 
 # ~/.claude, then kib's own dirs, each at its own path; never ~ itself or a project, so ~/.ssh,
