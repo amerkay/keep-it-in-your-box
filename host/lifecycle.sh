@@ -62,6 +62,8 @@ kib_identity() {
     # a per-process flag would skip merge_out_credential and leave canonical holding a token
     # the box has already rotated away — which logs the account out.
     CRED_WITNESS="$st.credfallback"
+    # This project's own `kib --rc` login: host-only, beside the witness, never canonical.
+    RC_CRED="$st.rc-credentials.json"
 
     # Always defined so teardown/attach can reference them unconditionally. The network name
     # maps the ephemeral suffix's dots to dashes to stay inside docker's charset.
@@ -389,6 +391,8 @@ start_container() {
     # .credentials.json (copied into the shared-assembly dir, not mounted). Must follow
     # stage_credential, which clears that path. No-op unless the broker came up.
     add_broker_env_args
+    # Tells the box (and security-test.sh) why there is no placeholder: `kib --rc`.
+    if rc_mode; then ARGS+=(-e KIB_REMOTE_CONTROL=1); fi
 
     # The container just idles; the real work runs in `docker exec` sessions, so it survives
     # any one terminal closing. Created, networked, then started: gVisor wires NICs at start.
@@ -449,6 +453,7 @@ kib_bring_up() {
         verify_redaction_attach
         # Same hazard: never attach as if the token were brokered when it is not.
         verify_broker_attach
+        verify_rc_attach # nor under the other credential mode (`kib --rc`)
         # Same again for the sandbox policy, which is also fixed at creation (warn-only).
         verify_policy_attach
         # And for published ports: a session attached without them looks exactly like a dev

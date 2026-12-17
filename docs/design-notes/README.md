@@ -10,7 +10,7 @@ debugging time.
 | [architecture.md](architecture.md) | Component/file map, build & run, aliases |
 | [container-lifecycle.md](container-lifecycle.md) | Per-project config dirs, one-container-per-project, locks |
 | [redaction-config-guard.md](redaction-config-guard.md) | `.kibignore` view (host NFS server) + the audit gate, host-executed config guard, shared config surface |
-| [credential-broker.md](credential-broker.md) | `kib/broker/`, providers, delivery modes, MCP interception |
+| [credential-broker.md](credential-broker.md) | `kib/broker/`, providers, delivery modes, MCP interception, `kib --rc` |
 | [clipboard-and-dns.md](clipboard-and-dns.md) | Wayland clipboard proxy, live-DNS sync |
 | [sleep-guard.md](sleep-guard.md) | Per-session sleep inhibition, proactive suspend, incident diagnosis |
 | [macos.md](macos.md) | macOS engine support: portability contract, virtiofs, pbpaste bridge |

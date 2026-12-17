@@ -17,7 +17,7 @@
 # own bridge (the `kib-broker` alias) while the main container stays multi-homed, so host dev
 # servers and the LAN stay reachable. (docs/design-notes/credential-broker.md)
 #
-# Reads:  KIB_ROOT KIB_CONFIG KIB_CFG_BROKER KIB_BROKER
+# Reads:  KIB_ROOT KIB_CONFIG KIB_CFG_BROKER KIB_BROKER RC_FLAG (set by bin/kib)
 #         CNAME BROKER_CNAME BROKER_NET BROKER_DIR BROKER_OUT BROKER_HASH IMAGE_NAME
 #         SHARED_BASE SHARED_CDIR SESSION_BASE CLAUDE_HOME CRED_WITNESS
 # Writes: KIB_DIR BROKER_TOKEN_FILE PROVIDERS_DIR BROKER_ENABLED ARGS
@@ -54,6 +54,37 @@ broker_wanted() {
 # -s, not -f: an empty file is not a token. The single "is the broker usable" predicate.
 broker_has_token() { [ -s "$BROKER_TOKEN_FILE" ]; }
 
+# ── Remote Control — `kib --rc` ──────────────────────────────────
+# Remote Control refuses any ANTHROPIC_BASE_URL and any setup-token, so under --rc the claude row
+# is not brokered: the box does its own /login. A separate login is a separate refresh chain, so
+# it can never log the host out; it folds back to $RC_CRED, never to canonical. User routes stay
+# brokered. Per project, remembered like --publish. (credential-broker.md)
+KIB_RC_CONF="${KIB_RC_CONF:-${KIB_CONFIG%/*}/remote-control}"
+
+# READ ONLY — rc_confirm pins, once the container is up: a refused attach must not flip the pin.
+rc_resolve() {
+    case "${RC_FLAG:-}" in
+        '') RC_MODE="$(sticky_get "$KIB_RC_CONF" "$PWD")" ;;
+        on | off) RC_MODE="$RC_FLAG" ;;
+        *) die "--rc takes on or off, not '$RC_FLAG'." "e.g. kib --rc        kib --rc=off" ;;
+    esac
+}
+
+rc_confirm() {
+    if [ -n "${RC_FLAG:-}" ]; then sticky_set "$KIB_RC_CONF" "$PWD" "$RC_FLAG"; fi
+    rc_mode || return 0
+    echo "🔴 kib: Remote Control mode — this box holds its OWN claude.ai login, not brokered." >&2
+    echo "   First time: /login in the session, then /rc. Revoke it at claude.ai → Settings →" >&2
+    echo "   Account → \"Where you're logged in\". Back to the broker: kib --rc=off" >&2
+}
+
+rc_mode() { [ "${RC_MODE:-}" = on ]; }
+
+# The ONE "does the broker serve this route" test, shared by both registry walks below.
+_route_served() { # <id> <token basename>
+    [ -s "$KIB_DIR/$2" ] && ! { [ "$1" = claude ] && rc_mode; }
+}
+
 # `id|delivery|credential_kind|token_basename` per line, from kib/broker/registry.py — the
 # single source of truth, so a new provider is a row in Python and nothing here.
 _broker_list_providers() {
@@ -89,7 +120,7 @@ broker_enabled_providers() {
     local id delivery kind basename ids=""
     while IFS='|' read -r id delivery kind basename; do
         [ -n "$id" ] || continue
-        [ -s "$KIB_DIR/$basename" ] && ids="${ids:+$ids }$id"
+        _route_served "$id" "$basename" && ids="${ids:+$ids }$id"
     done <<EOF
 $(_broker_list_providers)
 EOF
@@ -161,7 +192,9 @@ _broker_ready_or_dead() { [ -f "$BROKER_OUT/ready" ] || ! broker_running; }
 start_broker() {
     broker_wanted || return 0
     _broker_check_providers # say what the registry refused, before it matters
-    if ! broker_has_token; then
+    if rc_mode; then
+        [ -n "$(broker_enabled_providers)" ] || return 0 # no user route: no sidecar to run
+    elif ! broker_has_token; then
         # A first launch with no token is normal, not an error: run the one-time login here.
         # The subshell isolates provider_login's `exit` on empty input, so a declined login
         # falls through to the fallback instead of killing the launch.
@@ -201,7 +234,7 @@ start_broker() {
     local -a tok_mounts=()
     while IFS='|' read -r id delivery kind basename; do
         [ -n "$id" ] || continue
-        [ -s "$KIB_DIR/$basename" ] || continue
+        _route_served "$id" "$basename" || continue
         # A copy: under Lima the VM then sees this container's tokens, never $KIB_DIR.
         cp "$KIB_DIR/$basename" "$BROKER_DIR/$id.token"
         tok_mounts+=(-v "$BROKER_DIR/$id.token:/run/broker/token/$id:ro")
@@ -258,7 +291,12 @@ EOF
 
     broker_config_hash >"$BROKER_HASH"
     BROKER_ENABLED=1
-    echo "🔐 credential broker: active — the real token is NOT in the sandbox (sidecar: $BROKER_CNAME)." >&2
+    if rc_mode; then
+        echo "🔐 credential broker: user routes only (sidecar: $BROKER_CNAME)." >&2
+    else
+        echo "🔐 credential broker: active — the real token is NOT in the sandbox" \
+            "(sidecar: $BROKER_CNAME)." >&2
+    fi
 
     # Both fail-SOFT — a broken MCP must never block the session the way a broker startup
     # failure does.
@@ -271,7 +309,7 @@ EOF
 # token the box falls back to the real credential, and then an in-box login is the right offer.
 # (kib/host/pins.py)
 seed_brokered_config() {
-    [ "$BROKER_ENABLED" = 1 ] || return 0
+    [ "$BROKER_ENABLED" = 1 ] && ! rc_mode || return 0
     have_python || return 0
     kib_py host.pins seed-brokered "$SESSION_BASE/.claude.json" \
         || warn "could not seed .claude.json for the brokered credential."
@@ -348,13 +386,23 @@ _stage_placeholder_credential() { # <provider id> <container path>
     bind_via_link "$src" "$PLACEHOLDER_CRED_CPATH-$1" "$link" :ro
 }
 
-# ── Fallback credential (broker off, or on-but-no-token) ─────────
-# Without a synthetic file to shadow, in-sandbox Claude needs the real .credentials.json — the
-# pre-broker behaviour. COPY it into the shared-assembly DIRECTORY, never a single-file bind:
-# rename(2) onto one fails EBUSY, and a torn in-place write to a rotating OAuth credential logs
-# the account out. The copy folds back to canonical on exit only if it changed; $CRED_WITNESS
-# records that it was staged, so ANY terminal can fold back, not just the one that staged.
+# ── Real credential (--rc, broker off, or on-but-no-token) ───────
+# Without a synthetic file to shadow, in-sandbox Claude needs a real .credentials.json. COPY it
+# into the shared-assembly DIRECTORY, never a single-file bind: rename(2) onto one fails EBUSY,
+# and a torn in-place write to a rotating OAuth credential logs the account out. $CRED_WITNESS
+# holds where it folds back on exit, so ANY terminal can fold back, not just the one that staged:
+# canonical for the fallback, $RC_CRED for --rc (its own login — never canonical).
 stage_credential() {
+    if rc_mode; then
+        rm -f "$SHARED_BASE/.credentials.json" 2>/dev/null || true # never the host's login
+        printf '%s' "$RC_CRED" >"$CRED_WITNESS"
+        [ -f "$RC_CRED" ] || return 0 # first --rc launch: /login in the box
+        (
+            umask 077
+            cp "$RC_CRED" "$SHARED_BASE/.credentials.json"
+        ) || warn "could not stage this project's Remote Control login (/login again in-box)."
+        return 0
+    fi
     if [ "$BROKER_ENABLED" = 1 ]; then
         # Drop any real credential a previous broker-off session left in this scratch dir.
         rm -f "$SHARED_BASE/.credentials.json" "$CRED_WITNESS" 2>/dev/null || true
@@ -362,7 +410,7 @@ stage_credential() {
     fi
     # Mark BEFORE the copy: with nothing to copy (never logged in), an in-box login still
     # writes a credential here that has to be folded back out on exit.
-    : >"$CRED_WITNESS" 2>/dev/null || true
+    printf '%s' "$CLAUDE_HOME/.credentials.json" >"$CRED_WITNESS" 2>/dev/null || true
     [ -f "$CLAUDE_HOME/.credentials.json" ] || return 0 # never logged in — nothing to copy
     # Unlink first: the broker-on path leaves a 0400 synthetic file here (and an older kib left
     # a root-owned Docker mountpoint), so switching the broker off would hit a cp that cannot
@@ -375,11 +423,13 @@ stage_credential() {
         || warn "could not stage the real credential into the session (login may be needed in-box)."
 }
 
-# Fold a fallback-staged credential back to canonical on exit, if an in-box OAuth refresh
+# Fold a staged credential back to where $CRED_WITNESS names, if an in-box refresh or /login
 # rewrote it. Under the caller's flock on ~/.claude.json.lock. No-op unless staged/changed.
 merge_out_credential() {
     [ -f "${CRED_WITNESS:-}" ] || return 0
-    local src="$SHARED_BASE/.credentials.json" dst="$CLAUDE_HOME/.credentials.json"
+    local src="$SHARED_BASE/.credentials.json" dst
+    dst="$(cat "$CRED_WITNESS")"
+    [ -n "$dst" ] || dst="$CLAUDE_HOME/.credentials.json" # an empty witness predates --rc
     [ -f "$src" ] || return 0
     cmp -s "$src" "$dst" 2>/dev/null && return 0 # unchanged — do not touch canonical
     if ! (
@@ -387,7 +437,7 @@ merge_out_credential() {
         cp "$src" "$dst.kib.tmp"
     ) || ! mv -f "$dst.kib.tmp" "$dst"; then
         rm -f "$dst.kib.tmp" 2>/dev/null || true
-        warn "could not fold the refreshed credential back to ~/.claude/.credentials.json."
+        warn "could not fold the refreshed credential back to $dst."
     fi
 }
 
@@ -405,7 +455,11 @@ connect_broker_network() {
 # broker (its real token would be mounted) or under a since-changed broker config.
 verify_broker_attach() {
     broker_wanted || return 0
-    broker_has_token || return 0
+    if rc_mode; then
+        [ -n "$(broker_enabled_providers)" ] || return 0
+    else
+        broker_has_token || return 0
+    fi
     if ! broker_running; then
         die "the credential broker is requested, but this project's container is running" \
             "WITHOUT it — so the real token is mounted, defeating the broker. Refusing to" \
@@ -417,6 +471,20 @@ verify_broker_attach() {
             "started. Refusing to attach under stale broker settings — close all kib" \
             "sessions for this project and relaunch."
     fi
+}
+
+# Attach path: --rc is fixed at creation, so a terminal asking for the other mode is refused —
+# read off the RUNNING container, since neither mode needs a broker to tell them apart.
+verify_rc_attach() {
+    local want=off running=off
+    rc_mode && want=on
+    docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CNAME" 2>/dev/null \
+        | grep -qx 'KIB_REMOTE_CONTROL=1' && running=on
+    [ "$want" = "$running" ] && return 0
+    die "this project's container runs with Remote Control $running; this launch asks for $want." \
+        "The mode is fixed when the container is created, and one container serves every" \
+        "terminal on this project. Close all kib sessions for this project, then relaunch:" \
+        "    kib --rc=$want"
 }
 
 stop_broker() {

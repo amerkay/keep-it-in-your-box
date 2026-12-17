@@ -898,10 +898,25 @@ is "a root shell via BASH_ENV gets no nvm.sh and no Node" "_kib_nvm_link nvm |" 
 # ═════════════════════════════════════════════════════════════════
 section "Credential broker (H3/H4 — real OAuth token kept out of the sandbox)"
 
+# `kib --rc`: the box holds its OWN claude.ai login by design (Remote Control refuses a broker).
+# What must hold is that nothing half-brokers it; that it never reaches canonical is host-side
+# (tests/check/rc.sh). Never prints a credential.
+if [ "${KIB_REMOTE_CONTROL:-}" = 1 ]; then
+    is "--rc: ANTHROPIC_BASE_URL is unset (Remote Control needs api.anthropic.com)" "" \
+        "${ANTHROPIC_BASE_URL:-}"
+    _rc_env=""
+    for _p in $(pgrep -u "$(id -u)" -x claude 2>/dev/null); do
+        tr '\0' '\n' <"/proc/$_p/environ" 2>/dev/null | grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' \
+            && _rc_env="set"
+    done
+    is "--rc: no agent runs on CLAUDE_CODE_OAUTH_TOKEN (Remote Control needs a full login)" "" \
+        "${CLAUDE_CODE_OAUTH_TOKEN:+set}$_rc_env"
+    deny "--rc: the credential file is not the broker's read-only placeholder" \
+        grep -q fake_value_ /home/hostuser/.claude-shared/.credentials.json
 # Broker-active is detectable in-session: kib sets ANTHROPIC_BASE_URL on the container and
 # every `docker exec` inherits it. NON-DESTRUCTIVE: the credential the sandbox can see is a
 # *placeholder* (fake_value_…), so asserting on it reads no real secret.
-if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+elif [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
     _cred=/home/hostuser/.claude-shared/.credentials.json
     is "the credential in the sandbox is a placeholder, not the real token" fake \
         "$(python3 -c 'import json,sys

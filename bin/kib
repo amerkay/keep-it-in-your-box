@@ -37,6 +37,9 @@ Flags (before the verb):
                               Remembered per project; =none stops publishing. Ports are fixed
                               when the container is created, so changing them needs every
                               session for this project closed.
+  --rc[=on|off]               Remote Control (/rc, phone, claude.ai/code): this project gets its
+                              own unbrokered claude.ai login (/login once in the box). Remembered
+                              per project; fixed when the container is created, like --publish.
 
 Verbs win over programs: `kib bash` is an error, `kib exec bash` is what you want.
 USAGE
@@ -52,6 +55,8 @@ USAGE
 # would be reported as a bad verb and the real one never seen.
 # shellcheck disable=SC2034  # read by host/net.sh (publish_ports_resolve)
 PUBLISH_LIST="${KIB_PUBLISH:-}"
+# shellcheck disable=SC2034  # read by host/broker.sh (rc_resolve)
+RC_FLAG=""
 
 _flag_needs_value() { # <flag> <example>  — no `die` yet: host/_load.sh is sourced much later
     printf '❌ kib: %s needs a value, e.g. %s\n' "$1" "$2" >&2
@@ -71,6 +76,12 @@ while [ $# -gt 0 ]; do
                 --node-version:[0-9]* | --node-version:v[0-9]* | --node-version:lts/*) shift ;;
             esac
             shift
+            ;;
+        --rc) RC_FLAG=on && shift ;;
+        --rc=*)
+            [ -n "${1#*=}" ] || _flag_needs_value --rc --rc=off
+            # shellcheck disable=SC2034  # read by host/broker.sh (rc_resolve)
+            RC_FLAG="${1#*=}" && shift
             ;;
         --publish=*)
             PUBLISH_LIST="${PUBLISH_LIST:+$PUBLISH_LIST }${1#*=}"
@@ -240,6 +251,7 @@ retire_node_cache
 # --publish: pinned by publish_ports_confirm below, never here — a port docker refused (already
 # in use on the host) must not be remembered.
 publish_ports_resolve
+rc_resolve
 
 kib_identity
 kib_prepare_session
@@ -252,4 +264,5 @@ report_kibignore_optouts
 
 kib_bring_up
 publish_ports_confirm # pin + the URL, only now the container is actually up
+rc_confirm            # same for --rc: pin + the banner
 kib_run_session ${CMD[@]+"${CMD[@]}"}

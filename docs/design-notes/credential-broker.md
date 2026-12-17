@@ -26,6 +26,15 @@ launch (`KIB_BROKER=1` forces it on).
   `connect_broker_network`/`verify_broker_attach`/`stop_broker`; bind-mounted, so edits land next
   launch while the running sidecar keeps old code.
 
+## Remote Control: `kib --rc`, a second login, never a brokered one
+
+Remote Control refuses any `ANTHROPIC_BASE_URL` and any `setup-token`/`CLAUDE_CODE_OAUTH_TOKEN` credential: it needs a full-scope `/login` talking to `api.anthropic.com` directly. So no broker design can serve it. A TLS-intercepting one was assessed and rejected: it brings back a CA in the box, rests on undocumented RC/OAuth endpoints, and would make the broker refresh the Claude credential.
+
+- **`kib --rc` drops only the claude row** (`_route_served`, shared by both registry walks); user routes stay brokered. Per project, remembered like `--publish` (`~/.keep-it-in-your-box/remote-control`), fixed at creation and pinned only once the container is up. The box is marked `KIB_REMOTE_CONTROL=1`, which `verify_rc_attach` reads off the running container to refuse a terminal asking for the other mode.
+- **Its own login, never the host's.** A separate `/login` is a separate refresh chain, so neither side can rotate the other out (the failure the fallback path carries). `stage_credential` never copies canonical under `--rc`; `$CRED_WITNESS` now holds the fold-back *destination*, so the box's login folds to `$RC_CRED` (`$STATE_DIR/<slug>.rc-credentials.json`, host-only) and never to canonical. An empty witness predates this and still means canonical. Guarded by `tests/check/rc.sh`.
+- **The accepted trade-off (H3/H4 reopened, for this project only):** a full-scope refresh token sits in a box with open egress, and it reaches more than inference. Mitigations: opt-in per project, a 🔴 banner every launch, a separate login revocable on its own at claude.ai → Settings → Account → "Where you're logged in", and Trusted Devices for who may steer a session.
+- Not built: auto-connect (`remoteControlAtStartup` lives in `settings.json`, which merges out to canonical), a `kib rc` server verb, logout-on-teardown.
+
 ## The first run, where there is no host `claude` — because there never is
 
 Three separate dead ends, all on the same launch: the one where the user has just installed kib
