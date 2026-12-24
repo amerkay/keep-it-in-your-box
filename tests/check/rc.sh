@@ -100,6 +100,26 @@ if sed -n '/^kib_bring_up()/,/^}/p' "$KIB_ROOT/host/lifecycle.sh" | grep -q 'ver
 else
     fail "kib_bring_up does not call verify_rc_attach" "kib --rc would attach to a brokered box"
 fi
+# <env line docker reports first | fail> — docker keeps writing after the match, as a slow one may.
+_rc_attach() {
+    local first="$1"
+    docker() {
+        [ "$first" != fail ] || return 1
+        printf '%s\n' "$first" && sleep 0.1 && printf 'PATH=/bin\nTERM=x\n'
+    }
+    CNAME=box
+    (verify_rc_attach) && echo attached
+}
+is "attach: rc on meets an rc box" "attached" \
+    "$(_rc /p/a on _rc_then _rc_attach KIB_REMOTE_CONTROL=1)"
+case "$(_rc /p/a on _rc_then _rc_attach HOME=/x)" in
+    *"runs with Remote Control off"*) pass "attach: rc on is refused by a brokered box" ;;
+    *) fail "attach: rc on was not refused by a brokered box" "it would run under the wrong login" ;;
+esac
+case "$(_rc /p/a on _rc_then _rc_attach fail)" in
+    *"could not read"*) pass "attach: a failed docker inspect is reported as one" ;;
+    *) fail "attach: a failed docker inspect reads as rc off" "the user would close good sessions" ;;
+esac
 _rc_up_ln="$(grep -n '^kib_bring_up' "$KIB_ROOT/bin/kib" | head -1 | cut -d: -f1)"
 _rc_cf_ln="$(grep -n '^rc_confirm' "$KIB_ROOT/bin/kib" | head -1 | cut -d: -f1)"
 if [ -n "$_rc_up_ln" ] && [ -n "$_rc_cf_ln" ] && [ "$_rc_cf_ln" -gt "$_rc_up_ln" ]; then
@@ -118,5 +138,5 @@ else
 fi
 
 rm -rf "$_rc_tmp"
-unset -f _rc _rc_then _rc_on
+unset -f _rc _rc_then _rc_on _rc_attach
 unset _rc_tmp _rc_canon _rc_create _rc_up_ln _rc_cf_ln _rc_sb

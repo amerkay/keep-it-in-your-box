@@ -476,10 +476,13 @@ verify_broker_attach() {
 # Attach path: --rc is fixed at creation, so a terminal asking for the other mode is refused —
 # read off the RUNNING container, since neither mode needs a broker to tell them apart.
 verify_rc_attach() {
-    local want=off running=off
+    local want=off running=off env
     rc_mode && want=on
-    docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CNAME" 2>/dev/null \
-        | grep -qx 'KIB_REMOTE_CONTROL=1' && running=on
+    # No `| grep -q` (pipefail turns a match into a miss), and a failed read is not "off".
+    env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CNAME")" \
+        || die "could not read this project's container settings from Docker (error above)." \
+            "Your open sessions are unaffected; run the same command again."
+    case $'\n'"$env"$'\n' in *$'\nKIB_REMOTE_CONTROL=1\n'*) running=on ;; esac
     [ "$want" = "$running" ] && return 0
     die "this project's container runs with Remote Control $running; this launch asks for $want." \
         "The mode is fixed when the container is created, and one container serves every" \
