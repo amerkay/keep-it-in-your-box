@@ -1,0 +1,64 @@
+diff --git a/pkg/sentry/platform/systrap/stubfilter_precompiled.go b/pkg/sentry/platform/systrap/stubfilter_precompiled.go
+index 0f17cfd..3a34557 100644
+--- a/pkg/sentry/platform/systrap/stubfilter_precompiled.go
++++ b/pkg/sentry/platform/systrap/stubfilter_precompiled.go
+@@ -12,6 +12,8 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++//go:build !arm64
++
+ package systrap
+ 
+ import (
+diff --git a/pkg/sentry/platform/systrap/stubfilter_precompiled_arm64.go b/pkg/sentry/platform/systrap/stubfilter_precompiled_arm64.go
+new file mode 100644
+index 0000000..c26236b
+--- /dev/null
++++ b/pkg/sentry/platform/systrap/stubfilter_precompiled_arm64.go
+@@ -0,0 +1,45 @@
++// Copyright 2026 The gVisor Authors.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package systrap
++
++import (
++	"fmt"
++	"sync"
++
++	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
++	"gvisor.dev/gvisor/pkg/sentry/platform/systrap/stubfilter"
++)
++
++// stubPrograms compiles the stub filters from their rules on first use, at
++// sentry startup. The go branch's stubfilter_precompiled.go is generated for
++// amd64 only (gvisor.dev/issue/17831).
++var stubPrograms = sync.OnceValue(func() map[string]precompiledseccomp.Program {
++	programs, err := stubfilter.PrecompiledPrograms()
++	if err != nil {
++		panic(fmt.Sprintf("cannot compile stub seccomp programs: %v", err))
++	}
++	byName := make(map[string]precompiledseccomp.Program, len(programs))
++	for _, program := range programs {
++		byName[program.Name] = program
++	}
++	return byName
++})
++
++// GetPrecompiled returns the program for the given name, and whether that
++// program name exists.
++func GetPrecompiled(programName string) (precompiledseccomp.Program, bool) {
++	program, ok := stubPrograms()[programName]
++	return program, ok
++}

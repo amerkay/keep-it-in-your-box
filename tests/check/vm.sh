@@ -27,7 +27,8 @@ case "\$1" in
         ls /proc/\$\$/fd >>"$_vm_dir/shell-fds"
         case "\$*" in
             *"runsc install"*) echo "\${@: -1}" >>"$_vm_dir/runtimes" && echo gvisor >>"$_vm_dir/installs"
-                case "\$*" in *--dcache=*) echo dcache >>"$_vm_dir/flags" ;; esac ;;
+                case "\$*" in *--dcache=*) echo dcache >>"$_vm_dir/flags" ;; esac
+                case "\$*" in *"do /bin/true"*"runsc install"*) echo tried >>"$_vm_dir/tried" ;; esac ;;
             *nameserver*) echo "nameserver 192.168.5.3" ;;
             *only-upgrade*) echo docker >>"$_vm_dir/upgrades" ;;
             *vmstat*) [ ! -e "$_vm_dir/oom" ] || echo "boot1 oom_kill \$(cat "$_vm_dir/oom")" ;;
@@ -98,6 +99,8 @@ _vm_t_patches() { [ "$GVISOR_PATCHES" = "$(hash8 "$(cat "$KIB_ROOT"/host/gvisor/
 is "host/gvisor/ unchanged since the last -N bump (bump it, then GVISOR_PATCHES)" same \
     "$(_vm_run "$PATH" _vm_t_patches | tail -1)"
 is "the VM's runsc install carries GVISOR_FLAGS" dcache "$(cat "$_vm_dir/flags" 2>/dev/null)"
+is "a gVisor build must start a sandbox before Docker learns of it" tried \
+    "$(cat "$_vm_dir/tried" 2>/dev/null)"
 is "Linux: no bindfs, virtiofsd passes the real owners" "no" \
     "$([ -e "$_vm_dir/bindfs" ] && echo yes || echo no)"
 _vm_t_owners() { KIB_OS=darwin && vm_up >/dev/null; }

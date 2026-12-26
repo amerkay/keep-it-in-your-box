@@ -28,8 +28,8 @@ GOLANG_IMAGE=golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a31
 GVISOR_FLAGS="--oci-seccomp --dcache=100"
 # Versioned, so a bump installs beside the old one; Docker reads flags only then. Bump the -N on
 # any change to the flags, the commit or host/gvisor/. Old builds stay: live boxes may run them.
-GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-5"
-GVISOR_PATCHES=211b411d                      # hash8 of host/gvisor/*.patch; tests/check/vm.sh fails until -N is bumped
+GVISOR_RUNTIME="kib-gvisor-$GVISOR_VERSION-6"
+GVISOR_PATCHES=06559403                      # hash8 of host/gvisor/*.patch; tests/check/vm.sh fails until -N is bumped
 GVISOR_BUILD="${GVISOR_RUNTIME#kib-gvisor-}" # its install dir's name
 
 # ~/.claude, then kib's own dirs, each at its own path; never ~ itself or a project, so ~/.ssh,
@@ -184,6 +184,7 @@ os.replace(p + ".kib", p)' # renamed in: a cut-off write would leave Docker unab
 
 # kib's gVisor into the VM once per build (host/gvisor-install.sh), then registered with Docker.
 # A finished build serves live boxes' old runtime: re-register it, never replace it.
+# One throwaway sandbox first: a build that cannot start is never registered.
 _vm_gvisor() {
     ! _vm_has_gvisor || return 0
     # shellcheck disable=SC2016 # the VM's shell expands them
@@ -191,6 +192,7 @@ _vm_gvisor() {
         vm_root sh -c 'set -e
         bash "$1" "/opt/kib-gvisor/$2" "$3" "$4" "$5" "$6"
         cd "/opt/kib-gvisor/$2"
+        ./runsc $7 --network=none do /bin/true
         ./runsc install --runtime="$8" -- $7
         systemctl reload docker' _ "$KIB_ROOT/host/gvisor-install.sh" "$GVISOR_BUILD" \
         "$GVISOR_VERSION" "$(_gvisor_sha)" "$GVISOR_COMMIT" "$GOLANG_IMAGE" "$GVISOR_FLAGS" \
