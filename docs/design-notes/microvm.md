@@ -140,6 +140,8 @@ Adopted 2026-11-07, probed first. The broker stays on runc. The seams the 2026-1
 
 **The go branch crashes on ARM without a patch, 2026-12-26:** its `stubfilter_precompiled.go` holds systrap's syscall filters compiled for x86, so on an M1 build `-5` died at boot and Docker said only `cannot start a stopped process` (gVisor #17831, closed "not planned": go-branch builds are unsupported). `arm64-stub-filters-17831.patch` compiles the same rules at sentry start on ARM; x86 keeps the generated file. Proven in an emulated ARM VM: Google's release starts, `-5` panics, patched starts. `_vm_gvisor` now starts one throwaway sandbox before it registers a build, so a dead one fails there with its log.
 
+**No host video encoder, measured 2026-12-26 (M1 Pro, 4-CPU VM):** frames sent from the box to VideoToolbox encoded at 92 fps; x264 `veryfast` in the box did 208. VideoToolbox alone, with no transfer, did 167. It would also put box data straight into Apple's driver, past gVisor and the VM. The plan and probe are in git history (`129aa30`).
+
 ## If this is ever revisited
 
 Before any of the four options above, one cheap measurement decides it — kib without its redaction

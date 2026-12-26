@@ -205,6 +205,7 @@ One line each; the full story is in the `docs/design-notes/` file in parentheses
   Regression-guarded. (`redaction-config-guard.md`)
 - **The VM's Docker stays on classic storage; the build cache is pruned whole.** On containerd storage `--cache-from` a local image silently rebuilds everything, and every image is stored twice. Keeping the last build's cache cost ~7 GB; `--keep-storage` reserves, never caps. (`microvm.md`)
 - **gVisor stays on systrap — `--platform=kvm` measured ~3× slower for Node.** It does remove the per-process host stubs; the fd cost they multiply is capped by `--dcache` instead. (`microvm.md`)
+- **No host video encoder for the box** — x264 `veryfast` in the box is 2× faster than sending frames to VideoToolbox. (`microvm.md`)
 - **No FUSE passthrough, no writeback cache — both measured.** Passthrough needs a root daemon and
   speeds reads only; writeback never showed the box a host edit that changed a file's size.
 - **Never `kill -TERM "-$pid"` from a pidfile — call `kill_pgrp`**, and never require `KIB_ROOT`
