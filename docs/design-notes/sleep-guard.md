@@ -76,6 +76,7 @@ those alternatives is a dead end below.
   on a tree it knows nothing about. The guard warns once, but only `UNKNOWN_WARN=90s` after its own
   launch — it starts *before* the session it watches, so the markers are legitimately absent for the
   first seconds of every launch and an immediate warning would fire every time and mean nothing.
+- **The warning is a desktop alert, and only for `kib claude`.** Printed to stderr it landed in Claude's prompt; and a `kib exec bash` session runs no hooks, so it warned at 90 s every time.
 - **A nested `claude`** (`claude -p` in a tool call) inherits the tag, so its `SessionEnd` deleted the outer session's folder: verdict `unknown`, machine free to sleep mid-work. The hook spots one by `CLAUDECODE` in the environ of its own Claude (`CLAUDE_PID`; the hook's env has it either way) and gives it a single `agents/nested-<session>` marker. Every other event also re-creates `live`.
 - **`kill -9`** fires neither `Stop` nor `SessionEnd`, so a stale `turn` could in principle pin the
   machine awake — except `kib_cleanup` kills the guard when the session exits, so **no guard can

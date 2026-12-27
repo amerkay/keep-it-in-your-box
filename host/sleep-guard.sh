@@ -21,7 +21,7 @@
 # session's environ: one container serves every terminal, so a container-wide state would have
 # three tabs take three locks for one tab's work.
 #
-# Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>
+# Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir> <kib-verb>
 #   SLEEP_GUARD_GRACE=1        seconds of quiet before releasing the inhibitor
 #   SLEEP_GUARD_DEBUG=1         print every sample
 #   SLEEP_GUARD_LID_SUSPEND=1   (LINUX) suspend on going idle with the lid shut; 0 disables
@@ -33,6 +33,7 @@ CONTAINER="${1:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root
 TAG="${2:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>}"
 STATE_ROOT="${3:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>}"
 POWER_DIR="${4:?Usage: sleep-guard.sh <container-name> <session-tag> <state-root> <power-dir>}"
+VERB="${5:-}"
 # Names this box in the desktop's "blocking sleep" popup. The guard is backgrounded from
 # kib_run_session, so $PWD is the project — the same directory the box is mounted at.
 PROJECT_NAME="$(basename "$PWD")"
@@ -45,7 +46,7 @@ SETTLE="${SLEEP_GUARD_SETTLE:-15}" # (LINUX) after a resume, stay awake this lon
 # The guard is launched BEFORE the session it watches, so the markers are legitimately absent
 # for the first few seconds of every launch. Warn only once that window has passed, or the
 # warning fires on every single launch and means nothing.
-UNKNOWN_WARN=90
+UNKNOWN_WARN="${SLEEP_GUARD_UNKNOWN_WARN:-90}"
 
 # KIB_OS / is_macos come from host/portable.sh. Sourced loudly: this used to carry a uname
 # fallback "in case the source fails", but portable.sh sets both before its only failure path
@@ -66,6 +67,7 @@ AWAKE_SINCE=0 # epoch of the last resume (or 0 = never suspended since start); g
 LAST_LOOP=0   # epoch of the previous loop iteration; a jump >> POLL means we were suspended
 STARTED=$(date +%s)
 WARNED=0
+[ "$VERB" = claude ] || WARNED=1 # `kib exec bash` runs no hooks, so silence is normal
 LOOPS=0
 LAST_POWER=""
 # 1 = this discharge is handled. Starts at 1: a guard that never saw the battery above the floor
@@ -218,10 +220,9 @@ while docker inspect "$CONTAINER" &>/dev/null; do
     if [ "$STATE" = unknown ]; then
         if [ "$WARNED" = 0 ] && [ $((NOW - STARTED)) -ge "$UNKNOWN_WARN" ]; then
             WARNED=1
-            echo "[sleep-guard] still no hook state ${UNKNOWN_WARN}s after launch — the" \
-                "managed-settings hooks are not loading, so this machine may sleep while" \
-                "Claude is working. Check /status inside the box for a 'Managed' setting" \
-                "source, and that /etc/claude-code/managed-settings.json is mounted." >&2
+            # Never stderr: that is the terminal Claude draws on, so it lands in the prompt.
+            notify_desktop normal "kib: $PROJECT_NAME may sleep mid-work" \
+                "Claude's hooks have not reported. Run /status in the box and look for a 'Managed' setting source."
         fi
         STATE=idle
     fi

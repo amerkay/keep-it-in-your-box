@@ -629,6 +629,31 @@ else
 fi
 unset _bare_ids _f _hits
 
+# sleep-guard.sh: "no hook state" was printed over Claude's prompt, and in every `kib exec bash`.
+_sg="$(mktemp -d)"
+printf '#!/bin/sh\nexit 0\n' >"$_sg/docker"
+# shellcheck disable=SC2016  # expands in the stub
+printf '#!/bin/sh\necho alert >>"%s/$KIB_TEST_VERB.alert"\n' "$_sg" >"$_sg/notify-send"
+chmod +x "$_sg/docker" "$_sg/notify-send"
+_sg_pids=""
+for _c in claude exec; do
+    mkdir -p "$_sg/power-$_c"
+    PATH="$_sg:$PATH" KIB_TEST_VERB="$_c" SLEEP_GUARD_UNKNOWN_WARN=0 SLEEP_GUARD_LID_SUSPEND=0 \
+        "$KIB_ROOT/host/sleep-guard.sh" kib-test tag "$_sg" "$_sg/power-$_c" "$_c" 2>"$_sg/$_c.stderr" &
+    _sg_pids="$_sg_pids $!"
+done
+sleep 2
+# shellcheck disable=SC2086  # a list of pids
+kill $_sg_pids 2>/dev/null
+# shellcheck disable=SC2086
+wait $_sg_pids 2>/dev/null
+is "sleep-guard: missing hook state alerts the desktop, once, for a claude session" \
+    alert "$(cat "$_sg/claude.alert" 2>/dev/null)"
+is "sleep-guard: a plain shell session alerts nothing" "" "$(cat "$_sg/exec.alert" 2>/dev/null)"
+is "sleep-guard: nothing is printed over the session's terminal" "" "$(cat "$_sg"/*.stderr)"
+rm -rf "$_sg"
+unset _sg _sg_pids _c
+
 # sleep-pause.sh: a box left running across a host sleep froze every timeout inside it for as long
 # as the host slept (gVisor clock floor, sleep-guard.md). Replays logind's two signals through
 # stubs: the box must be paused, stay paused for the park wait while the delay lock is held, then

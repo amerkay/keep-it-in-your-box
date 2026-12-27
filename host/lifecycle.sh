@@ -8,7 +8,7 @@
 # container makes it see exactly what it sees on the host and arbitrate for itself.
 # (docs/design-notes/container-lifecycle.md)
 #
-# Reads:  KIB_ROOT IMAGE_NAME and the globals host/config.sh sets
+# Reads:  KIB_ROOT IMAGE_NAME VERB and the globals host/config.sh sets
 # Writes: PROJ_HASH CNAME VIEW_STATE VIEW_MNT PATTERNS_STATE
 #         RESOLV_STATE CLIP_STATE CLIP_HOST SLEEP_STATE SLEEP_STATE_CPATH POWER_STATE
 #         CRED_WITNESS SESSION_CDIR SHARED_CDIR SHARED_ASSET_CDIR
@@ -551,7 +551,7 @@ kib_run_session() {
 
     # 200>&- / 201>&-: the guard must not inherit our lock fds. A guard outliving kib would
     # keep holding the project's shared lock and stop the container from ever being torn down.
-    "$KIB_ROOT/host/sleep-guard.sh" "$CNAME" "$SESSION_TAG" "$SLEEP_STATE" "$POWER_STATE" \
+    "$KIB_ROOT/host/sleep-guard.sh" "$CNAME" "$SESSION_TAG" "$SLEEP_STATE" "$POWER_STATE" "$VERB" \
         200>&- 201>&- 205>&- &
     SLEEP_GUARD_PID=$!
     # gVisor on the host clock freezes a box's timeouts after a sleep unless it slept paused.
