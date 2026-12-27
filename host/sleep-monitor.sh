@@ -155,12 +155,12 @@ input_capture_report() { # wait for readers, name devices that fired
 # "Permission denied" into the log.
 #
 # The tag is the LAST kib- token (the container name is the first, and is no longer needed).
-# The state root is the last /-leading one — absolute, so the ^kib- filter steps over it.
+# The state root is the argument right after the tag.
 guard_tag() { # $1 = guard pid
     { tr '\0' '\n' <"/proc/$1/cmdline"; } 2>/dev/null | grep '^kib-' | tail -1
 }
 guard_state_root() { # $1 = guard pid
-    { tr '\0' '\n' <"/proc/$1/cmdline"; } 2>/dev/null | grep '^/' | tail -1
+    { tr '\0' '\n' <"/proc/$1/cmdline"; } 2>/dev/null | grep -A1 '^kib-' | tail -1
 }
 
 # PIDs of claude-code *sleep block* inhibitors. WHO="claude-code" is a single token, so PID is
