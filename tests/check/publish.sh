@@ -79,7 +79,15 @@ is "a later launch with no flag gets the project's remembered ports" \
 is "stickiness is per project, not global" \
     "3000 5173|-p 127.0.0.1:3000:3000 -p 127.0.0.1:5173:5173" "$(_pb /p/two "")"
 is "a project that never asked publishes nothing" "|" "$(_pb /p/never-seen "")"
-is "an explicit flag overrides what was remembered" "8080|-p 127.0.0.1:8080:8080" "$(_pb /p/one 8080)"
+is "a flag adds to the remembered ports" \
+    "3000 8080|-p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080" "$(_pb /p/one 8080)"
+is "a flag naming one remembered port keeps the others" \
+    "3000 8080|-p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080" "$(_pb /p/one 3000)"
+is "=none,PORT starts over" "8080|-p 127.0.0.1:8080:8080" "$(_pb /p/one none,8080)"
+is "none after a port (KIB_PUBLISH plus the flag) still clears" "|" "$(_pb /p/env "3000 none")"
+printf '/p/hand=3000,3002\n' >>"$_pb_conf"
+is "a hand-typed comma list in the table works" \
+    "3000 3002|-p 127.0.0.1:3000:3000 -p 127.0.0.1:3002:3002" "$(_pb /p/hand "")"
 is "=none clears the pin" "|" "$(_pb /p/one none)"
 is "and the cleared project stays cleared" "|" "$(_pb /p/one "")"
 

@@ -34,7 +34,8 @@ kib — run Claude Code in a Docker sandbox, one container per project.
 Flags (before the verb):
   --publish=PORT[,PORT…]      reach a dev server in the box at http://127.0.0.1:PORT (that host
                               only — never the LAN). Bind the server to 0.0.0.0 in there.
-                              Remembered per project; =none stops publishing. Ports are fixed
+                              Remembered per project, and a new PORT adds to them; =none stops
+                              publishing, =none,PORT starts over. Ports are fixed
                               when the container is created, so changing them needs every
                               session for this project closed.
   --rc[=on|off]               Remote Control (/rc, phone, claude.ai/code): this project gets its
@@ -95,8 +96,6 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
-# Commas are just another separator, so 3000,5173 and "3000 5173" mean the same thing.
-PUBLISH_LIST="$(printf '%s' "$PUBLISH_LIST" | tr ',' ' ')"
 
 # ── Verb ─────────────────────────────────────────────────────────
 if [ $# -gt 0 ]; then

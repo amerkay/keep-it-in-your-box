@@ -405,7 +405,7 @@ start_container() {
         [ -n "${PUBLISH_LIST:-}" ] && die "failed to start the project container." \
             "It publishes $(printf '%s' "$PUBLISH_LIST" | tr ' ' ',') — if one of those is" \
             "already in use on the host, free it, or pick another:" \
-            "    kib --publish=<port>        kib --publish=none"
+            "    kib --publish=none,<port>        kib --publish=none"
         die "failed to start the project container."
     fi
 }

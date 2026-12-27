@@ -24,16 +24,20 @@ KIB_PUBLISH_CONF="${KIB_PUBLISH_CONF:-${KIB_CONFIG%/*}/published-ports}"
 # READ ONLY — the pin is written by publish_ports_confirm, once the container is actually up:
 # pinning a port that docker refused (already in use on the host) would make every later launch
 # retry it and die.
+#
+# A flag ADDS to the remembered ports: replacing them let a habitual `--publish=3000` drop the
+# rest. `none` forgets everything before it, so `none,8080` starts over. Commas are normalised
+# here, not in bin/kib, because the table is hand-edited too.
 publish_ports_resolve() {
-    if [ -n "${PUBLISH_LIST:-}" ]; then
-        PUBLISH_PINNED=1
-        # `none` clears the pin, wherever it appears in the list: the way back out of a port that
-        # is now taken on the host, with no table to hand-edit.
-        case " $PUBLISH_LIST " in *" none "*) PUBLISH_LIST="" ;; esac
-    else
-        PUBLISH_PINNED=0
-        PUBLISH_LIST="$(sticky_get "$KIB_PUBLISH_CONF" "$PWD")"
-    fi
+    local asked="${PUBLISH_LIST:-}"
+    asked="${asked//,/ }"
+    PUBLISH_PINNED=0
+    [ -z "$asked" ] || PUBLISH_PINNED=1
+    case " $asked " in
+        *" none "*) PUBLISH_LIST="${asked##*none}" ;;
+        *) PUBLISH_LIST="$(sticky_get "$KIB_PUBLISH_CONF" "$PWD") $asked" ;;
+    esac
+    PUBLISH_LIST="${PUBLISH_LIST//,/ }"
     _publish_validate
 }
 
@@ -47,7 +51,8 @@ _publish_validate() {
         case "$p" in
             '' | *[!0-9]*) die "--publish takes port numbers, not '$p'." \
                 "e.g. kib --publish 3000        kib --publish 3000,5173" \
-                "To stop publishing anything here: kib --publish=none" ;;
+                "To stop publishing anything here: kib --publish=none" \
+                "Remembered ports are in $KIB_PUBLISH_CONF" ;;
         esac
         if [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then
             die "--publish: $p is not a port (1-65535)."
