@@ -30,6 +30,7 @@ def hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     spec.loader.exec_module(mod)
     monkeypatch.setattr(mod, "ROOT", str(tmp_path))
     monkeypatch.setenv("KIB_SESSION_TAG", "tag")
+    monkeypatch.delenv("CLAUDE_PID", raising=False)  # set when the suite runs inside Claude
     return mod
 
 
@@ -69,6 +70,31 @@ def test_events_keep_their_own_marker_warm(hook: ModuleType, tmp_path: Path) -> 
     fire(hook, "PostToolUse", agent_id="a1", tool_use_id="t0")
     fire(hook, "PostToolUse", tool_use_id="t0")
     assert not agent.exists() and not turn.exists()
+
+
+def test_a_nested_claude_leaves_the_outer_sessions_markers_alone(
+    hook: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its SessionEnd once deleted the whole tag dir, so the laptop could sleep mid-work."""
+    session = tmp_path / "tag"
+    fire(hook, "SessionStart")
+    fire(hook, "UserPromptSubmit")
+    with subprocess.Popen(["sleep", "30"], env={**os.environ, "CLAUDECODE": "1"}) as nested:
+        monkeypatch.setenv("CLAUDE_PID", str(nested.pid))
+        fire(hook, "UserPromptSubmit", session_id="s2")
+        assert (session / "agents" / "nested-s2").exists()
+        fire(hook, "Stop", session_id="s2")
+        assert not (session / "agents" / "nested-s2").exists()
+        fire(hook, "SessionEnd", session_id="s2")
+        nested.kill()
+    assert (session / "live").exists() and (session / "turn").exists()
+
+
+def test_any_event_restores_a_lost_live_marker(hook: ModuleType, tmp_path: Path) -> None:
+    fire(hook, "PostToolUse", tool_use_id="t")
+    assert (tmp_path / "tag" / "live").exists()
+    fire(hook, "SessionEnd")
+    assert not (tmp_path / "tag").exists()
 
 
 def tools(tmp_path: Path) -> list[str]:

@@ -24,7 +24,7 @@ already carries the sandbox `CLAUDE.md`. The hook writes marker files into `$SLE
   read-modify-write of a shared count loses updates. One file per live subagent, so
   `SubagentStart`/`SubagentStop` never have to pair up in a single number.
 
-      <root>/<tag>/live          hooks are working at all (SessionStart)
+      <root>/<tag>/live          hooks are working at all (every event but SessionEnd)
       <root>/<tag>/sid.<id>      Claude's session id: a VM restart resumes it (SessionStart)
       <root>/<tag>/turn          a turn is in flight (UserPromptSubmit → Stop/StopFailure)
       <root>/<tag>/wait          blocked on the USER (question tool, permission prompt)
@@ -76,6 +76,7 @@ those alternatives is a dead end below.
   on a tree it knows nothing about. The guard warns once, but only `UNKNOWN_WARN=90s` after its own
   launch — it starts *before* the session it watches, so the markers are legitimately absent for the
   first seconds of every launch and an immediate warning would fire every time and mean nothing.
+- **A nested `claude`** (`claude -p` in a tool call) inherits the tag, so its `SessionEnd` deleted the outer session's folder: verdict `unknown`, machine free to sleep mid-work. The hook spots one by `CLAUDECODE` in the environ of its own Claude (`CLAUDE_PID`; the hook's env has it either way) and gives it a single `agents/nested-<session>` marker. Every other event also re-creates `live`.
 - **`kill -9`** fires neither `Stop` nor `SessionEnd`, so a stale `turn` could in principle pin the
   machine awake — except `kib_cleanup` kills the guard when the session exits, so **no guard can
   outlive the session whose markers it reads**. A liveness probe was written for this and removed as

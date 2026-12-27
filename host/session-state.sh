@@ -10,7 +10,7 @@
 # Hooks report Claude's own state machine, so neither case is a guess. (sleep-guard.md)
 
 # `busy` | `idle` | `unknown`. `unknown` means the hooks have not proven themselves for this
-# session (no SessionStart marker) — the caller falls back rather than trusting a silent tree.
+# session (no `live` marker) — the caller falls back rather than trusting a silent tree.
 #
 # $1 is bind-mounted rw INTO the box, so every path below is one the session can choose. Only
 # EXISTENCE is ever tested, never content, and the session dir is rejected outright if it is a

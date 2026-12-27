@@ -9,10 +9,11 @@ The state is a directory of MARKER FILES per session tag, never a counter in one
 concurrent hooks run in parallel, and create/unlink are atomic where a read-modify-write of a
 shared counter would lose updates.
 
-    <root>/<tag>/live              hooks are working at all (SessionStart)
+    <root>/<tag>/live              hooks are working at all (every event but SessionEnd)
     <root>/<tag>/turn              a turn is in flight (UserPromptSubmit → Stop)
     <root>/<tag>/wait              blocked on the USER (question, permission prompt)
     <root>/<tag>/agents/<id>       one live subagent (SubagentStart → SubagentStop)
+    <root>/<tag>/agents/nested-<session>  a second Claude this one launched, mid-turn
     <root>/<tag>/tools/<id>.<min>  one tool call (PreToolUse → PostToolUse*), named with the
                                    minutes it may stay silent
     <root>/<tag>/tools/<task>.2    one background shell, kept warm by a detached watcher
@@ -64,6 +65,24 @@ def _session_dir() -> str | None:
     if not tag or "/" in tag or tag.startswith("."):
         return None
     return os.path.join(ROOT, tag)
+
+
+def _is_nested() -> bool:
+    """Whether another Claude launched this one (`claude -p` in a tool call): they share a tag."""
+    try:
+        with open(f"/proc/{os.environ['CLAUDE_PID']}/environ", "rb") as environ:
+            return any(var.startswith(b"CLAUDECODE=") for var in environ.read().split(b"\0"))
+    except (KeyError, OSError):
+        return False
+
+
+def _report_nested(agents: str, event: str, payload: dict[str, object]) -> None:
+    """A nested Claude counts as one agent: its own Stop or exit must not clear the outer turn."""
+    marker = os.path.join(agents, "nested-" + str(payload.get("session_id")).replace("/", "_"))
+    if event in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
+        _touch(marker)
+    elif event in ("Stop", "StopFailure", "SessionEnd", "PermissionRequest", "Notification"):
+        _rm(marker)
 
 
 def _touch(path: str) -> None:
@@ -204,6 +223,10 @@ def main() -> None:
     agents = os.path.join(base, "agents")
     marker = os.path.join(agents, str(agent_id).replace("/", "_"))
 
+    # Every event, not only SessionStart: without `live` the host lets the machine sleep mid-work.
+    if event != "SessionEnd":
+        _touch(os.path.join(base, "live"))
+
     # Before the subagent return: a subagent's background shell outlives its own SubagentStop.
     if event == "PostToolUse":
         try:
@@ -213,6 +236,10 @@ def main() -> None:
             ValueError,
         ):  # e.g. a parent exited mid-walk; this event's cleanup still runs
             pass
+
+    if _is_nested():
+        _report_nested(agents, event, payload)
+        return
 
     # A subagent's own tool calls carry agent_id and share the parent's session_id. They must
     # not touch the parent's turn/wait markers — the agents/ files already cover them, and a
@@ -227,9 +254,7 @@ def main() -> None:
     turn = os.path.join(base, "turn")
     _beat(turn)
 
-    if event == "SessionStart":
-        _touch(os.path.join(base, "live"))
-    elif event == "UserPromptSubmit":
+    if event == "UserPromptSubmit":
         _touch(turn)
         _rm(os.path.join(base, "wait"))  # a new prompt means the previous wait was answered
     elif event in ("Stop", "StopFailure"):

@@ -204,7 +204,7 @@ t_sleep_state() {
 
     is "session_state: no dir at all → unknown" unknown "$(kib_session_state "$d" nosuch)"
     mkdir -p "$d/tag"
-    is "session_state: dir but no SessionStart marker → unknown" unknown "$(kib_session_state "$d" tag)"
+    is "session_state: dir but no live marker → unknown" unknown "$(kib_session_state "$d" tag)"
 
     : >"$d/tag/live"
     is "session_state: hooks live, nothing running → idle" idle "$(kib_session_state "$d" tag)"
