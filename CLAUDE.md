@@ -183,6 +183,8 @@ One line each; the full story is in the `docs/design-notes/` file in parentheses
   paths absolute and *validates* them against the running config dir, so any other spelling
   makes it reject the state canonical hands it. Same path both sides = nothing to translate;
   translating per field instead was tried and thrown away. (`redaction-config-guard.md`)
+- **Keep Claude under `kib/guest/unsuspend.py`** — Ctrl+Z stops it and the box has no shell to `fg`
+  from. Keybindings, ignoring the signal and a bash `fg` loop all failed. (`terminal-and-security.md`)
 - **No `tput reset`** (regression-guarded); keep `|| true` on `tput cols`/`lines` and `read`.
   (`terminal-and-security.md`)
 - **The view (`host/view`, Go) is specced by `tests/fixtures/redaction`, for both front ends** —

@@ -232,7 +232,9 @@ case "$VERB" in
 
         # Everything left is claude's own argv — pass-through has its own verb, so there is
         # nothing to guess about.
-        CMD=(claude --dangerously-skip-permissions "$@")
+        # The wrapper wakes Claude after Ctrl+Z. Sent as text, so a running box gets it too.
+        _unsuspend="$(cat "$KIB_ROOT/kib/guest/unsuspend.py")"
+        CMD=(/usr/bin/python3 -I -S -c "$_unsuspend" claude --dangerously-skip-permissions "$@")
         ;;
     exec)
         [ $# -gt 0 ] || die "usage: kib exec <command> [args…]" \
