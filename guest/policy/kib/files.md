@@ -7,7 +7,7 @@
 
 ## Writing a `.kibignore`
 
-It looks like gitignore but isn't, and a rule that matches nothing gives no warning. Check a new rule by reading a file it should cover.
+It looks like gitignore but isn't, and a rule that matches nothing gives no warning. Check a new rule with `ls -l`, never by reading the file: once covered, a file shows `-r--r--r--` and a folder `dr-xr-xr-x`. If the rule is wrong, a read puts the secret in this conversation.
 
 - **A bare name matches at any depth:** `*.pem`, `_dev_data`.
 - **A rule with `/` is anchored at the project root and matches that exact number of components.** `*` never crosses a `/`, and `**` is one component: `**/*.pem` covers `a/k.pem`, but neither `k.pem` nor `a/b/k.pem`. Write `*.pem`.
@@ -25,7 +25,7 @@ It looks like gitignore but isn't, and a rule that matches nothing gives no warn
 ## Protected files
 
 - Refused in `.git/config`: keys that run a command (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `core.pager`, `alias.*`, `filter.*.clean`, …) and any new `include`. Submodule and worktree git dirs are covered too.
-- **You may copy one, never write one.** Below the root, a protected file (never git's own) is accepted if its bytes match the same name at the project root, so `git worktree add`, `clone`, branch switches and `stash pop` work in a repo that tracks `.vscode/`. Use `cp`: a rename onto the name is refused. The root copy can never be written, and committing a file first changes nothing.
+- **You may copy one, never write one.** Below the root, a protected file (never git's own) is accepted if its bytes match the same name at the project root, so `git worktree add`, `clone`, branch switches and `stash pop` work in a repo that tracks `.vscode/`. Copy with `cp` from the start, since a rename onto the name is refused. After any refusal, stop and report. The root copy can never be written, and committing a file first changes nothing.
 
 ## Writable files that run something later
 

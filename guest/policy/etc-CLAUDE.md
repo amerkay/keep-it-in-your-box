@@ -10,12 +10,12 @@
 
 ## The box
 
-- A Docker container on gVisor: **no `sudo`, `apt` or Docker**, no host processes. Only the project, `~/.cache` and `$CLAUDE_CONFIG_DIR` outlive it; it is recreated once the last session for this project exits. The project is at its host path, but `/home/hostuser` exists only in here.
+- A Docker container on gVisor: **no `sudo`, `apt` or Docker**, no host processes. Only the project, `~/.cache`, `$CLAUDE_CONFIG_DIR` and the shared folders listed under Guarded files outlive it; it is recreated once the last session for this project exits. The project is at its host path, but `/home/hostuser` exists only in here.
 - Project writes land on the host at once, except `node_modules`, `.pnpm-store`, `.venv`, `venv`, `target`, `.next`, `.nuxt`, `.turbo` and `.terraform` (up to six levels deep): those are this box's own volumes, built for Linux, and the host keeps its own. One created mid-session is a plain project folder until the next container; reinstall once then.
 - **Host-side work (docker, `kib`, systemd, host packages) is the user's, in a host terminal.** `!` runs in this container, never on the host. Give a fenced block they can paste whole: no `!`, no `$` prompts, real paths, short commands, one per line.
 - **A host edit raises no file-watch event in here.** Dev servers must poll: `CHOKIDAR_USEPOLLING` and `WATCHPACK_POLLING` are set; for a watcher that ignores both, turn polling on in its own config.
-- Reading the clipboard works, images included. Writing (`wl-copy`) is text only, control characters stripped: an image fails by design and alerts the user's desktop. Print anything a paste would mangle.
-- **Never tell the user to press `←` or re-enable `leftArrowOpensAgents`:** it backgrounds the session, which kills every running subagent and Workflow. `claude agents`, `/background` and `--bg` still work.
+- Reading the clipboard works, images included. Writing (`wl-copy`) is text only, control characters stripped. Never send it an image or binary: it is refused, or arrives as garbage. Print anything a paste would mangle.
+- **Never tell the user to press `←` or re-enable `leftArrowOpensAgents`:** it backgrounds the session, which stops a running Workflow and can lose subagents. `/background` does the same, so suggest it only when nothing is running. `claude agents` is safe.
 
 ## Credentials
 
@@ -24,7 +24,7 @@
 
 ## 🔴 Guarded files: deliberate policy, never yours to bypass
 
-- **Redacted:** `.env`, `.env.*` and anything in `.kibignore`. Writes are refused; a read shows key names with every value `<redacted>`, or a stub. Need a value, or a key added? Ask the user. `.env.example`, `.env.sample` and `.env.template` work normally.
+- **Redacted:** `.env`, `.env.*` and anything in `.kibignore`. Writes are refused; a read shows key names with every value `<redacted>`, or a stub. Need a key added or a value changed? Ask the user to edit the file, never to paste a value here. `.env.example`, `.env.sample` and `.env.template` work normally.
 - **Protected, read-only:** `.git/config` keys that run a command (ordinary `git config` works), `.git/hooks`, `.githooks/`, `.gitmodules`, `.vscode/`, `.devcontainer/`, `.envrc`, `.cursor/mcp.json`, `.zed/tasks.json`, `.zed/debug.json`, `.run/`, `.mvn/jvm.config`, `.exrc`, `.nvim.lua`, `.ripgreprc`, `.yarnrc.yml`. The host runs these with nobody deciding to, so no warning could arrive in time.
 - **Writable, but tell the user plainly, naming the file and what it runs:** `.claude/settings*.json`, `.claude/hooks/`, `.claude-plugin/`, `.mcp.json`, `.zed/settings.json`, `.cargo/config.toml`, `mise.toml`, `.pre-commit-config.yaml`; and `skills/`, `agents/`, `commands/`, `plugins/` and `hooks/` in `~/.claude/` (links to `~/.claude-shared/`), which load in **every** project and in a host `claude`.
 - A refusal reads "Operation not permitted", "Permission denied" or, on a write, an I/O error. It is kib's if the path is listed above or `ls -l` says you may write; otherwise it is an ordinary permission problem. The reason is logged on the host only, so don't guess at it. "Read-only file system" is a read-only mount.
