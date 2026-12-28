@@ -19,7 +19,7 @@ It looks like gitignore but isn't, and a rule that matches nothing gives no warn
 **Tell the user when an edit takes effect:**
 
 - **Adding a rule: within seconds**, if every old rule stays, in order, with no new `!`.
-- **Removing a rule or adding a `!`: at the user's next `kib` launch.** If this box is still running, kib shows the diff and asks, and refuses to attach without a yes. If it has closed, the looser rules apply with no question, so tell the user about the edit now.
+- **Removing a rule or adding a `!`: at the user's next `kib` launch.** kib shows the diff and asks, and refuses to launch without a yes. Tell the user about the edit now, so the question is no surprise.
 - A rule does nothing about a copy already in git: kib names the tracked files it matches when the container is created and when the last session exits, and the user must `git rm --cached` them. kib never edits `.gitignore`; suggest the lines if untracked matches should stay out of git too.
 
 ## Protected files

@@ -382,6 +382,67 @@ fi
 rm -rf "$ld_t"
 unset ld_t ld_got
 
+# A .kibignore rule deleted from inside the box must not vanish at the next cold start. The matcher
+# is Go and may not be built here, so `_rules` is faked: looser = an old line gone, or a new `!`.
+cr_t="$(mktemp -d)"
+mkdir -p "$cr_t/proj" "$cr_t/views"
+_cr() { # <ephemeral 0|1> <function>: run it as kib would, with no terminal to ask at
+    (
+        # shellcheck source=/dev/null
+        . "$KIB_ROOT/host/core.sh" && . "$KIB_ROOT/host/redaction.sh"
+        # shellcheck disable=SC2317,SC2329 # called by confirm_rules_since_last_session
+        _rules() {
+            local new=.kibignore
+            [ -f "$new" ] || new=/dev/null
+            ! grep -vxFf "$new" "$2" && ! grep -vxFf "$2" "$new" | grep '^!'
+        }
+        # shellcheck disable=SC2317,SC2329 # called by teardown_redaction
+        kill_pgrp() { :; }
+        # shellcheck disable=SC2317,SC2329 # called by teardown_redaction
+        vm_view_unmount() { :; }
+        # shellcheck disable=SC2034 # read by the function under test
+        EPHEMERAL="$1" PROJECT_RULES="$cr_t/views/p" VIEW_MNT=/nonexistent
+        VIEW_STATE="$PROJECT_RULES"
+        [ "$1" = 0 ] || VIEW_STATE="$PROJECT_RULES.eph.1"
+        # shellcheck disable=SC2034 # read by teardown_redaction
+        PATTERNS_STATE="$VIEW_STATE.patterns"
+        cd "$cr_t/proj" && "$2"
+    ) </dev/null >"$cr_t/out" 2>&1 && echo ok && return
+    # Any other failure prints itself, so it can never pass for a refusal.
+    if grep -q 'nobody confirmed it' "$cr_t/out"; then echo refused; else cat "$cr_t/out"; fi
+}
+_cr_check() { _cr "${1:-0}" confirm_rules_since_last_session; }
+printf 'secrets\n*.pem\n' >"$cr_t/proj/.kibignore"
+is "cold start: with no earlier session there is nothing to confirm" ok "$(_cr_check)"
+cp "$cr_t/proj/.kibignore" "$cr_t/views/p.patterns"
+_cr 0 teardown_redaction >/dev/null
+is "teardown keeps the rules that were in force" "secrets *.pem gone" \
+    "$(tr '\n' ' ' <"$cr_t/views/p.accepted")$([ -e "$cr_t/views/p.patterns" ] || echo gone)"
+is "cold start: unchanged rules launch" ok "$(_cr_check)"
+printf 'secrets\n*.pem\n*.key\n' >"$cr_t/proj/.kibignore"
+is "cold start: an added rule launches" ok "$(_cr_check)"
+printf 'secrets\n' >"$cr_t/proj/.kibignore"
+is "cold start: a deleted rule is refused with nobody to ask" refused "$(_cr_check)"
+is "cold start: the refusal shows which rule went" "-*.pem" \
+    "$(diff -uN "$cr_t/views/p.accepted" "$cr_t/proj/.kibignore" | grep '^-\*')"
+is "cold start: a clean-slate session is held to the project's rules" refused "$(_cr_check 1)"
+printf 'junk\n' >"$cr_t/views/p.eph.1.patterns"
+_cr 1 teardown_redaction >/dev/null
+is "a clean-slate session never replaces the project's kept rules" "secrets *.pem " \
+    "$(tr '\n' ' ' <"$cr_t/views/p.accepted")"
+printf 'secrets\n*.pem\n!.env\n' >"$cr_t/proj/.kibignore"
+is "cold start: a new ! is refused with nobody to ask" refused "$(_cr_check)"
+rm "$cr_t/proj/.kibignore"
+is "cold start: a deleted .kibignore is refused with nobody to ask" refused "$(_cr_check)"
+# Before start_container, which stages the new rules and serves them.
+is "the cold-start check runs before the container starts" \
+    "confirm_rules_since_last_session start_container " \
+    "$(sed -n '/^kib_bring_up()/,/^}/p' host/lifecycle.sh \
+        | grep -oE '^ +(confirm_rules_since_last_session|start_container)$' | tr -s ' \n' ' ' | sed 's/^ //')"
+rm -rf "$cr_t"
+unset -f _cr _cr_check
+unset cr_t
+
 # A file the policy page never names is one no agent opens; a name with no file is a dead end.
 is "the policy page names exactly the files in guest/policy/kib" \
     "$(cd guest/policy/kib && ls)" \

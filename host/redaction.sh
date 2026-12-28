@@ -3,6 +3,7 @@
 # NFS server the VM mounts) and the launch-time opt-out report, behind one small interface.
 #
 # Reads:  KIB_ROOT KIB_VIEW KIB_HOST_ONLY CNAME PWD VIEW_STATE VIEW_MNT PATTERNS_STATE
+#         PROJECT_RULES EPHEMERAL
 # Writes: REDACTION_ARGS
 # shellcheck disable=SC2034  # REDACTION_ARGS is consumed in host/lifecycle.sh
 
@@ -72,13 +73,13 @@ _reload_rules() { # <staged> <why>
 _confirm_looser_rules() {
     local staged="$1" ans optouts
     [ -t 0 ] || return 1
-    warn "$KIB_RULE_FILE changed, and the new rules withhold LESS than the running view."
-    diff -u "$staged" "$PWD/$KIB_RULE_FILE" | head -40 | sed 's/^/   /' >&2
+    warn "$KIB_RULE_FILE changed, and the new rules withhold LESS than the ones last in force."
+    diff -uN "$staged" "$PWD/$KIB_RULE_FILE" | head -40 | sed 's/^/   /' >&2
     optouts="$(_optouts)" || true
     [ -n "$optouts" ] && printf '%s\n' "$optouts" | sed 's/^/   hands the session: !/' >&2
     echo "   A session in the box can write $KIB_RULE_FILE, so an edit nobody made by hand is" >&2
     echo "   expected here. Applying it is what makes those files readable." >&2
-    printf '   Apply to the running redaction view? [y/N] ' >&2
+    printf '   Apply the new rules? [y/N] ' >&2
     read -r ans || return 1
     case "$ans" in [yY] | [yY][eE][sS]) return 0 ;; *) return 1 ;; esac
 }
@@ -102,6 +103,21 @@ _reload_or_refuse_stale_rules() {
         "A session in the box can edit $KIB_RULE_FILE, so an edit nobody made by hand" \
         "is expected here. The staged copy is what the live layer enforces:" \
         "  diff -u '$staged' '$PWD/$KIB_RULE_FILE'"
+}
+
+# The same question at a cold start, where the only record of the old rules is the copy
+# teardown_redaction kept. Without it, a rule the box deleted is simply gone at the next launch.
+confirm_rules_since_last_session() {
+    local last="$PROJECT_RULES.patterns" # the project's box is up: this is its clean-slate session
+    [ -e "$last" ] || last="$PROJECT_RULES.accepted"
+    [ -e "$last" ] || return 0 # first launch: nothing to compare with
+    cmp -s "$PWD/$KIB_RULE_FILE" "$last" 2>/dev/null && return 0
+    _rules tightens "$last" - >/dev/null 2>&1 && return 0
+    _confirm_looser_rules "$last" && return 0
+    die "$KIB_RULE_FILE withholds less than it did last session, and nobody confirmed it." \
+        "A session in the box can edit $KIB_RULE_FILE, so an edit nobody made by hand is" \
+        "expected here. Launch from a terminal and answer y, or put the old rules back:" \
+        "  diff -uN '$last' '$PWD/$KIB_RULE_FILE'"
 }
 
 # ── The redaction layer ──────────────────────────────────────────
@@ -211,5 +227,11 @@ teardown_redaction() {
     kill_pgrp "$PATTERNS_STATE.watch.pid" # whole group: it is its own (detach_pgrp)
     vm_view_unmount "$VIEW_MNT"
     kill_pgrp "$VIEW_STATE.pid"
+    # Kept for confirm_rules_since_last_session. A clean slate's copy is not the project's.
+    if [ "${EPHEMERAL:-0}" != 1 ] && [ -e "$PATTERNS_STATE" ]; then
+        mv -f "$PATTERNS_STATE" "$PROJECT_RULES.accepted" \
+            || warn "could not keep this session's $KIB_RULE_FILE rules, so the next launch cannot" \
+                "tell whether one was removed."
+    fi
     rm -f "$PATTERNS_STATE" "$PATTERNS_STATE.prev" "$VIEW_STATE.addr" 2>/dev/null || true
 }

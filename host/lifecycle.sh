@@ -9,7 +9,7 @@
 # (docs/design-notes/container-lifecycle.md)
 #
 # Reads:  KIB_ROOT IMAGE_NAME VERB and the globals host/config.sh sets
-# Writes: PROJ_HASH CNAME VIEW_STATE VIEW_MNT PATTERNS_STATE
+# Writes: PROJ_HASH CNAME VIEW_STATE VIEW_MNT PATTERNS_STATE PROJECT_RULES
 #         RESOLV_STATE CLIP_STATE CLIP_HOST SLEEP_STATE SLEEP_STATE_CPATH POWER_STATE
 #         CRED_WITNESS SESSION_CDIR SHARED_CDIR SHARED_ASSET_CDIR
 #         TRANSCRIPTS_CPATH BROKER_CNAME BROKER_NET BROKER_DIR BROKER_OUT
@@ -42,6 +42,7 @@ kib_identity() {
     # and where it is mounted for the box, in the VM.
     VIEW_STATE="$KIB_HOST_ONLY/views/${SLUG}${SCRATCH_SUFFIX}"
     PATTERNS_STATE="$VIEW_STATE.patterns"
+    PROJECT_RULES="$KIB_HOST_ONLY/views/$SLUG" # no scratch suffix: a clean slate compares with it too
     VIEW_MNT="/mnt/kib/${PROJ_HASH}${SCRATCH_SUFFIX}"
     # No VM: the view mounts itself here. Not under ~/.local/share: home backups walk into it.
     ! engine_native || VIEW_MNT="${XDG_RUNTIME_DIR:-$KIB_HOST_ONLY}/kib-views/${SLUG}${SCRATCH_SUFFIX}"
@@ -471,6 +472,7 @@ kib_bring_up() {
         # Cold start only: refuse to launch into a repo whose git config the host would
         # execute. Nothing is running yet, so exiting here strands nothing.
         kib_audit_gate launch
+        confirm_rules_since_last_session
         # Rebuild this project's config from canonical ~/.claude, then pin. Only here — never
         # while a container is attached to these bind-mounted files.
         assemble_session_dir
