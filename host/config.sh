@@ -55,6 +55,9 @@ ensure_claude_home() {
 # is bound, not baked, so editing the policy needs a relaunch and not a rebuild.
 KIB_POLICY_FILE_HOST="$KIB_ROOT/guest/policy/etc-CLAUDE.md"
 KIB_POLICY_CPATH="/etc/claude-code/CLAUDE.md"
+# The details, which that page tells the agent to read on demand.
+KIB_POLICY_DIR_HOST="$KIB_ROOT/guest/policy/kib"
+KIB_POLICY_DIR_CPATH="/etc/claude-code/kib"
 
 # The sleep guard's hooks, in the SAME managed-policy directory and for the same reason: it is
 # the one settings scope the session cannot edit (bound :ro) and the one that never folds back
@@ -72,9 +75,12 @@ KIB_POWER_HOOK_CPATH="/etc/claude-code/power-hook.sh"
 add_policy_args() {
     # Fail closed: a box whose agent never sees the sandbox rules is the one case where
     # launching anyway is worse than not launching.
-    [ -f "$KIB_POLICY_FILE_HOST" ] \
-        || die "missing $KIB_POLICY_FILE_HOST — refusing to launch a box with no sandbox policy."
+    if [ ! -f "$KIB_POLICY_FILE_HOST" ] || [ ! -d "$KIB_POLICY_DIR_HOST" ]; then
+        die "missing $KIB_POLICY_FILE_HOST or $KIB_POLICY_DIR_HOST —" \
+            "refusing to launch a box with no sandbox policy."
+    fi
     ARGS+=(-v "$KIB_POLICY_FILE_HOST:$KIB_POLICY_CPATH:ro")
+    ARGS+=(-v "$KIB_POLICY_DIR_HOST:$KIB_POLICY_DIR_CPATH:ro")
 
     # WARN, not die, unlike the policy above: the session itself is fine without these, and
     # nothing is left unguarded — only the machine's sleep behaviour degrades. The guard has no

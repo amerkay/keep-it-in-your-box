@@ -1,6 +1,6 @@
 # User-space tools: a slim image, installs per project
 
-The image carries only the basics: shell tools, git, gh, python3 (kib's own guest code), uv, nvm, pixi and Chrome's runtime libraries. Node, Python versions, services and the browser are the agent's to install, without root, into the project's `~/.cache` volume, where they persist across containers. The policy (`guest/policy/etc-CLAUDE.md`, "Installing tools and services") tells the agent how.
+The image carries only the basics: shell tools, git, gh, python3 (kib's own guest code), uv, nvm, pixi and Chrome's runtime libraries. Node, Python versions, services and the browser are the agent's to install, without root, into the project's `~/.cache` volume, where they persist across containers. `guest/policy/kib/tools.md`, which the policy page points to, tells the agent how.
 
 ## How it is wired
 

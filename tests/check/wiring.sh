@@ -382,6 +382,12 @@ fi
 rm -rf "$ld_t"
 unset ld_t ld_got
 
+# A file the policy page never names is one no agent opens; a name with no file is a dead end.
+is "the policy page names exactly the files in guest/policy/kib" \
+    "$(cd guest/policy/kib && ls)" \
+    "$(grep -o '/etc/claude-code/kib/[a-z-]*\.md' guest/policy/etc-CLAUDE.md \
+        | sed 's|.*/||' | sort -u)"
+
 # power-hook.sh: announces at session start, then only when battery ⇄ plugged in flips.
 _ph="$(mktemp -d)"
 _ph_run() { KIB_POWER_FILE="$_ph/state" KIB_SESSION_TAG="t$$" sh guest/policy/power-hook.sh "$@"; }

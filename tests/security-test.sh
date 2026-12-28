@@ -533,6 +533,11 @@ _pol=/etc/claude-code/CLAUDE.md
 is "sandbox policy is mounted at the managed-policy path" "present" \
     "$(grep -q 'kib sandbox' "$_pol" 2>/dev/null && echo present || echo missing)"
 deny "sandbox policy is read-only to the session" bash -c "echo probe >>'$_pol'"
+_pol_dir=/etc/claude-code/kib
+is "sandbox policy's on-demand files are mounted" "present" \
+    "$([ -s "$_pol_dir/files.md" ] && echo present || echo missing)"
+deny "sandbox policy's on-demand files are read-only" \
+    bash -c "touch '$_pol_dir/.sectest-probe'"
 
 # settings.json is deliberately still writable — locking it would break /config.
 is "settings.json stays writable (/config must work)" "writable" \
