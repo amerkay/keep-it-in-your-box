@@ -195,7 +195,7 @@ def test_a_settings_file_smuggled_through_git_is_named(git_repo: Callable[..., P
     write(repo, "settings.json", "{}")
     found = gitaudit.audit(str(repo), claude_home=True).project
     assert found == ["settings.json (staged): apiKeyHelper = /tmp/evil"]
-    git(repo, "commit", "-qm", "x")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
     assert len(gitaudit.audit(str(repo), claude_home=True).project) == 2
     write(repo, "settings.json", "{no")
     git(repo, "add", "settings.json")
