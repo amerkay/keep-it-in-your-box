@@ -20,8 +20,8 @@ Run `kib global`, ask for a commit, and check it before anything leaves your mac
 
 ```bash
 cd ~/.claude &&
-# what is in the commit: no projects/, no .credentials.json
-git ls-files | cut -d/ -f1 | sort -u &&
+# read this list: every file about to leave your machine
+git ls-files | grep -v '[.]svg$' &&
 git remote add origin git@github.com:YOU/claude-home.git &&
 git push -u origin main
 ```
@@ -44,8 +44,10 @@ Keep what you want from that machine by committing it. `git restore <file>` take
 
 ## Good to know
 
+- **`.env` files and installed packages stay out**, inside a skill too. Any other secret you write into a skill does not: git takes what the file says.
 - **Never run `git clean -x` in `~/.claude` on the host.** It deletes ignored files, and there that means your transcripts, memories and login.
 - **`settings.json` is read-only in this session.** Change it with `/config`, or on the host. A `/config` change shows up as a diff after the session closes.
+- **Read a `settings.json` diff before you pull or restore it.** It can name commands Claude runs. `kib audit` in `~/.claude`, and the end of each session there, report any in the committed version.
 - **Pull on the host.** The session cannot write `settings.json` or `.gitignore`, so a pull that touches them fails in there.
 - **Plugins from a marketplace don't load in this session.** Your skills do. Other projects are not affected.
 - **Other open sessions** see a changed skill at once, and a changed `CLAUDE.md` or `settings.json` the next time their project starts from closed.

@@ -420,15 +420,33 @@ def audit_project_configs(top: str, stamp: str | None = None) -> list[str]:
     return found
 
 
+def audit_git_settings(top: str) -> list[str]:
+    """Command keys in the settings.json git holds, committed or staged. Warn-class.
+
+    A session on ~/.claude cannot write that file, but it can write git's objects: a version
+    nobody vetted would reach the disk at the next `git restore`, or another machine's pull.
+    """
+    found: list[str] = []
+    for revision, where in (("HEAD:settings.json", "committed"), (":settings.json", "staged")):
+        try:
+            cfg = json.loads(_git(["cat-file", "-p", revision], top) or "{}")
+        except (ValueError, RecursionError):
+            found.append(f"settings.json ({where}): not valid JSON, so it cannot be checked")
+            continue
+        if isinstance(cfg, dict):
+            found += [f"settings.json ({where}): {x}" for x in dangerous.settings_findings(cfg)]
+    return found
+
+
 def audit(
-    top: str, stamp: str | None = None, tracked: str = "", project_configs: bool = True
+    top: str, stamp: str | None = None, tracked: str = "", claude_home: bool = False
 ) -> Findings:
     """Every check, against one repository root."""
     return Findings(
         config=audit_git_config(top) + audit_nested_gitdirs(top),
         hooks=audit_nested_hooks(top),
         tracked=audit_tracked(tracked),
-        project=audit_project_configs(top, stamp) if project_configs else [],
+        project=audit_git_settings(top) if claude_home else audit_project_configs(top, stamp),
     )
 
 
@@ -501,16 +519,16 @@ def main(argv: list[str]) -> int:
         "--tracked", default="", help="file of NUL-separated tracked paths .kibignore matches"
     )
     ap.add_argument(
-        "--no-project-configs",
+        "--claude-home",
         action="store_true",
-        help="skip the mixed-use config tier: *top* is ~/.claude, which asset_scan covers",
+        help="*top* is ~/.claude: vet settings.json in git, leave its trees to asset_scan",
     )
     args = ap.parse_args(argv)
 
     if not os.path.isdir(os.path.join(args.top, ".git")) and not os.path.isdir(args.top):
         return cli.OK  # not a repo (or gone) — nothing to audit, silently
 
-    findings = audit(args.top, args.hooks_stamp, args.tracked, not args.no_project_configs)
+    findings = audit(args.top, args.hooks_stamp, args.tracked, args.claude_home)
     if not findings.any:
         return cli.OK
     report(

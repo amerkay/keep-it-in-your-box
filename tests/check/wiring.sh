@@ -168,18 +168,54 @@ case "$guard_out" in
     *) fail "kib broker status from \$HOME produced unexpected output" "$(printf '%s' "$guard_out" | head -1)" ;;
 esac
 
-# `kib global` picks its own folder, so it works from $HOME, and sets the repo up before any docker.
-_g_home="$(mktemp -d)"
-mkdir -p "$_g_home/.claude"
-global_out="$(cd "$_g_home" && HOME="$_g_home" PATH="/usr/bin:/bin" KIB_CONFIG="$(mktemp -u)" \
-XDG_STATE_HOME="$_g_home/s" XDG_DATA_HOME="$_g_home/d" bash "$KIB_ROOT/bin/kib" global 2>&1 </dev/null)"
-case "$global_out:$(cat "$_g_home/.claude/.gitignore" 2>/dev/null)" in
-    *"refuses to launch"*) fail "kib global blocked from \$HOME by the dir guard" ;;
-    *"now a git repo"*"/*"*"!/CLAUDE.md"*) pass "kib global runs from \$HOME and sets ~/.claude up as a repo" ;;
-    *) fail "kib global did not set up ~/.claude" "$(printf '%s' "$global_out" | head -3)" ;;
+# `kib global` through the real bin/kib and the real start_container, up to `docker create`, which
+# only notes its arguments. A copy of kib whose last unit fakes what needs an engine: no real docker is
+# ever called. Run from a folder outside ~/.claude, where the box's paths used to be picked wrong.
+_g="$(cd "$(mktemp -d)" && pwd -P)"
+mkdir -p "$_g/kib" "$_g/home/.claude/projects" "$_g/elsewhere"
+cp -R "$KIB_ROOT/bin" "$KIB_ROOT/host" "$KIB_ROOT/guest" "$KIB_ROOT/kib" "$_g/kib/"
+echo rules >"$_g/home/.claude/CLAUDE.md"
+echo '{}' >"$_g/home/.claude/package.json" # implies a node_modules, which this view cannot hold
+cat >>"$_g/kib/host/engine.sh" <<'FAKES'
+vm_use() { ENGINE=rootless; }
+engine_native() { false; }
+docker() { [ "$1" != create ] || { printf '%s\n' "$@" >"$HOME/created" && exit 0; }; }
+for _f in build_image_if_missing check_for_updates retire_node_cache start_broker stage_credential \
+    start_clipboard_bridge teardown_container vm_resolv vm_view_mount broker_config_hash; do
+    eval "$_f() { :; }"
+done
+container_running() { false; }
+vm_view_has() { shift && printf '%s\n' "${@#./}"; }
+detach_pgrp() { echo "$*" >>"$HOME/started" && echo "1 secret"; } # the view prints its address
+_view_ready() { true; }
+KIB_VIEW=/bin/true
+: & # the launch reads $! after each detach
+FAKES
+global_out="$(cd "$_g/elsewhere" && HOME="$_g/home" KIB_CONFIG="$_g/config" XDG_STATE_HOME="$_g/s" \
+    XDG_DATA_HOME="$_g/d" KIB_HOST_CLAUDE='' bash "$_g/kib/bin/kib" global 2>&1 </dev/null)"
+_g_dests="$(grep -oE '^[^:]+:/[^:]+' "$_g/home/created" | sed 's/.*://')"
+case "$_g_dests" in
+    *"$_g/home/.claude"*) pass "kib global: the box's project folder is ~/.claude" ;;
+    *) fail "kib global did not get as far as creating a box" "$(printf '%s' "$global_out" | tail -4)" ;;
 esac
-rm -rf "$_g_home"
-unset _g_home global_out
+is "kib global: no two mounts share a path (docker refuses the box)" "" \
+    "$(printf '%s\n' "$_g_dests" | sort | uniq -d)"
+is "kib global: nothing is mounted inside the view of ~/.claude" "" \
+    "$(printf '%s\n' "$_g_dests" | grep "^$_g/home/.claude/." || true)"
+case "$(cat "$_g/home/started" 2>/dev/null)" in
+    *"--src $_g/home/.claude "*"--scope-file "*) pass "kib global: the view is limited to the scope" ;;
+    *) fail "kib global started an unlimited view" "$(cat "$_g/home/started")" ;;
+esac
+_g_shared="$(find "$_g/s" -type d -name shared | head -1)"
+if [ -d "$_g_shared/plugins" ] && [ ! -L "$_g_shared/plugins" ]; then
+    pass "kib global: plugins/ is a real folder of that box's own"
+else
+    fail "kib global: plugins/ is missing or shared" "$(ls -l "$_g_shared")"
+fi
+is "kib global: ~/.claude is a repo with kib's .gitignore" '!/CLAUDE.md' \
+    "$(git -C "$_g/home/.claude" rev-parse --git-dir >/dev/null && grep '^!/CLAUDE.md$' "$_g/home/.claude/.gitignore")"
+rm -rf "$_g"
+unset _g _g_dests _g_shared global_out
 
 # The collision rule: an unknown first token must NEVER launch anything. `kib bash` used to
 # exec bash; it is now an error that names the replacement.
@@ -382,7 +418,7 @@ ld_got="$(
     vm_root() { "$@" </dev/null; } # as the real one: limactl shell reads no stdin
     KIB_STATE_ROOT="$ld_t" KIB_HOST_ONLY="$ld_t"
     # shellcheck source=/dev/null
-    . "$KIB_ROOT/host/redaction.sh" && . "$KIB_ROOT/host/vm.sh"
+    . "$KIB_ROOT/host/core.sh" && . "$KIB_ROOT/host/redaction.sh" && . "$KIB_ROOT/host/vm.sh"
     # shellcheck disable=SC2034 # read by local_dirs
     VIEW_MNT="$ld_t/view"
     cd "$ld_t/src" && local_dirs | sort | tr '\n' ' '

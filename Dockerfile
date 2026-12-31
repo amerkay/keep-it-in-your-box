@@ -7,7 +7,7 @@ WORKDIR /k/host/view
 COPY host/view/go.mod host/view/go.sum ./
 RUN go mod download
 COPY host/view/ ./
-COPY guest/policy/global.kibignore /k/guest/policy/
+COPY guest/policy/global.kibignore guest/policy/claude-home.scope /k/guest/policy/
 COPY tests/fixtures/redaction /k/tests/fixtures/redaction
 RUN go test ./... && export GOOS="$VIEW_OS" GOARCH="$VIEW_ARCH" CGO_ENABLED=0 \
     && go vet ./... && go build -trimpath -o /kib-view .

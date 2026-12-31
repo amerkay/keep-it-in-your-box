@@ -47,8 +47,7 @@ kib_audit_gate() {
     # print. What comes back is one line naming which warn classes fired, for the alert below.
     tracked="$(mktemp)"
     _tracked_matches "$top" "$tracked"
-    # validate_shared_assets owns those trees; here every installed plugin would read as a finding.
-    ! in_claude_home || opts+=(--no-project-configs)
+    ! in_claude_home || opts+=(--claude-home)
     what="$(kib_py host.gitaudit --top "$top" --mode "$mode" --tracked "$tracked" ${opts[@]+"${opts[@]}"} \
         --hooks-stamp "$stamp" --host-claude "$(host_claude_path)")" || rc=$?
     rm -f "$tracked"

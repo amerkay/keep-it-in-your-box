@@ -86,7 +86,8 @@ build_image() {
 _view_sum() {
     local f
     cd "$KIB_ROOT" || return 1
-    find host/view guest/policy/global.kibignore tests/fixtures/redaction Dockerfile -type f \
+    find host/view guest/policy/global.kibignore guest/policy/claude-home.scope \
+        tests/fixtures/redaction Dockerfile -type f \
         | LC_ALL=C sort | while IFS= read -r f; do echo "$(sha256_file "$f") $f"; done
 }
 

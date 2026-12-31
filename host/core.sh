@@ -121,3 +121,6 @@ wait_until() {
     done
     return 1
 }
+
+# Is ~/.claude itself the project (`kib global`)? By inode, so no other spelling of it slips past.
+in_claude_home() { [ "$PWD" -ef "$HOME/.claude" ]; }

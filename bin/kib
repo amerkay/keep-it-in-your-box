@@ -167,15 +167,19 @@ if ! _dir_guard_exempt "$@"; then
     unset _pwd _home _blocked _dir
 fi
 
+# `kib global`: from here on an ordinary session, whose project is ~/.claude. Before the units load:
+# host/lifecycle.sh picks the box's paths from the project's folder.
+if [ "$VERB" = global ]; then
+    (umask 077 && mkdir -p "$HOME/.claude/projects")
+    cd "$HOME/.claude"
+fi
+
 # shellcheck source=SCRIPTDIR/../host/_load.sh
 . "$KIB_ROOT/host/_load.sh"
 
-# From here on an ordinary session, whose project is ~/.claude (host/global.sh).
 if [ "$VERB" = global ]; then
     kib_resolve_paths
-    ensure_claude_home
     global_repo_prepare
-    cd "$CLAUDE_HOME"
     VERB=claude
 fi
 

@@ -5,7 +5,7 @@
 # What that session sees, and what git may commit, is one list: guest/policy/claude-home.scope.
 # The view enforces it for any session opened there, `cd ~/.claude && kib` too (in_claude_home).
 #
-# Reads: KIB_ROOT CLAUDE_HOME
+# Reads: KIB_ROOT CLAUDE_HOME KIB_GUARD_FILE_HOST
 
 KIB_SCOPE_FILE="$KIB_ROOT/guest/policy/claude-home.scope"
 KIB_IGNORE_MARK="# Written by kib from its claude-home.scope: edits here are overwritten."
@@ -16,7 +16,10 @@ _global_gitignore() {
     printf '%s\n/*\n' "$KIB_IGNORE_MARK"
     sed -n -e 's/[[:space:]]*#.*//' -e '/^$/d' -e '/^\[/d' -e '/[*?]/d' -e '/^\.git$/d' \
         -e 's|^|!/|p' "$KIB_SCOPE_FILE"
-    printf '%s\n' "# Claude's own: skills synced from claude.ai, and its bin." /skills/synced/ /skills/.trash/
+    printf '%s\n' "# Claude's own: skills synced from claude.ai, and its bin." /skills/synced/ /skills/.trash/ \
+        "# Never in git at any depth: installed packages, and what kib redacts." \
+        node_modules/ .venv/ __pycache__/
+    sed -n -e '1,/^\[redact\]/d' -e '/^#/d' -e '/^$/d' -e p "$KIB_GUARD_FILE_HOST"
 }
 
 # Makes ~/.claude a git repo the first time, and keeps kib's .gitignore current. Runs on the host:

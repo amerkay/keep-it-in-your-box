@@ -39,6 +39,6 @@
 
 ## Memory
 
-The user's `~/.claude/CLAUDE.md` is a copy: your edits are merged into the host's when the last session here exits, then load in **every** project. If they clash with an edit made there, the host's stays and kib tells the user where yours is kept. This page is kib's, read-only, and not the user's memory.
+The user's `~/.claude/CLAUDE.md` is a copy: your edits are merged into the host's when the last session here exits, then load in **every** project. If they clash with an edit made there, the host's stays and kib tells the user where yours is kept. For git diffs and commits of these rules and skills, the user runs `kib global`. **In that session the project folder is the live `~/.claude` of the host, and the box's own `~/.claude` is not: edit `CLAUDE.md` in the project folder.** `settings.json` is read-only there; `/config` works. This page is kib's, read-only, and not the user's memory.
 
 More about kib: https://raw.githubusercontent.com/amerkay/keep-it-in-your-box/refs/heads/main/README.md

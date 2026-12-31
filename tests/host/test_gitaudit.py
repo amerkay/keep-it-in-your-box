@@ -174,15 +174,32 @@ def test_uncommitted_project_config_is_warn_class(
     assert any(rel in line and needle in line for line in findings.project)
 
 
-def test_the_claude_home_audit_skips_project_configs_only(git_repo: Callable[..., Path]) -> None:
+def test_the_claude_home_audit_leaves_plugins_to_asset_scan(
+    git_repo: Callable[..., Path],
+) -> None:
     """In ~/.claude every installed plugin is a project config; asset_scan reports those trees."""
     repo = git_repo("home")
     write(repo, "plugins/x/.claude-plugin/plugin.json", '{"name": "x"}')
     args = ["--top", str(repo), "--mode", "launch"]
     assert gitaudit.main(args) == cli.FAIL
-    assert gitaudit.main([*args, "--no-project-configs"]) == cli.OK
+    assert gitaudit.main([*args, "--claude-home"]) == cli.OK
     git(repo, "config", "core.fsmonitor", "/tmp/x.sh")
-    assert gitaudit.main([*args, "--no-project-configs"]) == cli.REFUSED
+    assert gitaudit.main([*args, "--claude-home"]) == cli.REFUSED
+
+
+def test_a_settings_file_smuggled_through_git_is_named(git_repo: Callable[..., Path]) -> None:
+    """The view refuses to write settings.json, but not to put one in git's index."""
+    repo = git_repo("home")
+    write(repo, "settings.json", '{"apiKeyHelper": "/tmp/evil"}')
+    git(repo, "add", "settings.json")
+    write(repo, "settings.json", "{}")
+    found = gitaudit.audit(str(repo), claude_home=True).project
+    assert found == ["settings.json (staged): apiKeyHelper = /tmp/evil"]
+    git(repo, "commit", "-qm", "x")
+    assert len(gitaudit.audit(str(repo), claude_home=True).project) == 2
+    write(repo, "settings.json", "{no")
+    git(repo, "add", "settings.json")
+    assert "not valid JSON" in gitaudit.audit(str(repo), claude_home=True).project[-1]
 
 
 def test_a_gitignored_project_config_is_still_reported(git_repo: Callable[..., Path]) -> None:

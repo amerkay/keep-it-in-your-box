@@ -533,6 +533,18 @@ else
         "host-installed plugins dangle and their MCP servers silently never start"
 fi
 
+# `kib build` runs the view's Go tests on the files its Docker stage copies in, not on a checkout, so
+# CI passes on a test that opens one it lacks and every build fails. A change to one must rebuild too.
+_missing=""
+# shellcheck disable=SC2013 # file names: no spaces
+for _f in $(grep -ohE 'guest/policy/[a-z.-]+' "$KIB_ROOT"/host/view/*_test.go | sort -u); do
+    grep '^COPY' "$KIB_ROOT/Dockerfile" | grep -qF "$_f" || _missing="$_missing $_f(Dockerfile)"
+    sed -n '/^_view_sum()/,/^}/p' "$KIB_ROOT/tools/build-image.sh" | grep -qF "$_f" \
+        || _missing="$_missing $_f(_view_sum)"
+done
+is "every policy file the view's tests open is in its build" "" "$_missing"
+unset _missing _f
+
 # …and the alias only makes a recorded path RESOLVE. Claude also validates it is inside the running
 # config dir, which no symlink can satisfy, so the dir must be SPELLED the way the host spells it.
 # The real assignment is evaluated against a fake HOME/PWD, step-aside included.

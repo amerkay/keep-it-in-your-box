@@ -139,7 +139,8 @@ prepare_redaction() {
     view=("$KIB_VIEW" nfs --src "$PWD" --patterns-file "$PATTERNS_STATE"
         --guard-file "$KIB_GUARD_FILE_HOST")
     if in_claude_home; then
-        view+=(--scope-file "$KIB_SCOPE_FILE")
+        cp "$KIB_SCOPE_FILE" "$VIEW_STATE.scope" # what this view enforces, for verify_redaction_attach
+        view+=(--scope-file "$VIEW_STATE.scope")
         echo "🔒 kib: this session is on ~/.claude: it sees your rules, skills and settings," \
             "never logins, transcripts or memories." >&2
     fi
@@ -197,6 +198,7 @@ _view_failed() { # <what went wrong>
 LOCAL_DIR_NAMES="node_modules .pnpm-store .next .nuxt .turbo target .terraform .venv venv"
 local_dirs() {
     local n names="" d found=()
+    ! in_claude_home || return 0 # its view has no such folder to mount over
     for n in $LOCAL_DIR_NAMES; do names="$names -o -name $n"; done
     # shellcheck disable=SC2086 # one argument per name
     while IFS= read -r d; do found+=("$d"); done < <(
@@ -221,6 +223,11 @@ verify_redaction_attach() {
             "Refusing to attach — close all kib sessions for this project and relaunch." \
             "(A container created by an older kib will always land here.)"
     fi
+    # A box from before the scope existed, or changed, shows what this one hides.
+    if in_claude_home && ! cmp -s "$KIB_SCOPE_FILE" "$VIEW_STATE.scope"; then
+        die "this box on ~/.claude was started by an older kib, so it may see your transcripts and" \
+            "logins. Refusing to attach: close its sessions, then run: kib global"
+    fi
     _reload_or_refuse_stale_rules "$PATTERNS_STATE"
 }
 
@@ -238,5 +245,5 @@ teardown_redaction() {
             || warn "could not keep this session's $KIB_RULE_FILE rules, so the next launch cannot" \
                 "tell whether one was removed."
     fi
-    rm -f "$PATTERNS_STATE" "$PATTERNS_STATE.prev" "$VIEW_STATE.addr" 2>/dev/null || true
+    rm -f "$PATTERNS_STATE" "$PATTERNS_STATE.prev" "$VIEW_STATE.addr" "$VIEW_STATE.scope" 2>/dev/null || true
 }

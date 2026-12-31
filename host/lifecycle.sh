@@ -148,6 +148,7 @@ bind_shared_assets() {
         # shared plugin records' paths invalid and may drop them for every project. Private there.
         if [ "$_entry" = plugins ] && in_claude_home; then
             [ ! -L "$SHARED_BASE/plugins" ] || rm -f "$SHARED_BASE/plugins"
+            mkdir -p "$SHARED_BASE/plugins"
             continue
         fi
         # Always present, so the entrypoint has something to symlink: with no dir there is

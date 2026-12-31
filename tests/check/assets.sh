@@ -206,20 +206,23 @@ t_shared_settings_roundtrip
 # `kib global`: ~/.claude as a git repo that can only ever hold the scope's names.
 t_global_repo() {
     _a_fixture
+    # shellcheck source=SCRIPTDIR/../../host/redaction.sh
+    . "$KIB_ROOT/host/redaction.sh" # its guard file names what git must not hold either
     # shellcheck source=SCRIPTDIR/../../host/global.sh
     . "$KIB_ROOT/host/global.sh"
     local HOME="$_a_dir" out # in_claude_home asks about $HOME/.claude
     CLAUDE_HOME="$_a_dir/.claude"
-    mkdir -p "$CLAUDE_HOME"/{skills/eta,skills/synced/x,projects/p/memory,plugins,backups}
+    mkdir -p "$CLAUDE_HOME"/{skills/eta/node_modules/y,skills/synced/x,projects/p/memory,plugins,backups}
     for out in CLAUDE.md settings.json .credentials.json .claude.json history.jsonl daemon.log \
-        CLAUDE.md.tmp.1.ab skills/eta/SKILL.md skills/synced/x/SKILL.md projects/p/t.jsonl \
+        CLAUDE.md.tmp.1.ab skills/eta/SKILL.md skills/eta/.env skills/eta/.env.production \
+        skills/eta/.env.example skills/eta/node_modules/y/index.js skills/synced/x/SKILL.md projects/p/t.jsonl \
         projects/p/memory/MEMORY.md plugins/installed_plugins.json backups/CLAUDE.md.1; do
         echo x >"$CLAUDE_HOME/$out"
     done
     global_repo_prepare 2>/dev/null
     git -C "$CLAUDE_HOME" add -A
     is "kib global: \`git add -A\` on the host takes the scope's names and nothing else" \
-        ".gitignore CLAUDE.md settings.json skills/eta/SKILL.md" \
+        ".gitignore CLAUDE.md settings.json skills/eta/.env.example skills/eta/SKILL.md" \
         "$(git -C "$CLAUDE_HOME" ls-files | tr '\n' ' ' | sed 's/ $//')"
 
     echo '!/projects' >>"$CLAUDE_HOME/.gitignore"
@@ -236,6 +239,16 @@ t_global_repo() {
     echo stale >"$SESSION_BASE/CLAUDE.md"
     (cd "$CLAUDE_HOME" && place_user_claude_md)
     is "kib global: no second CLAUDE.md is staged" "" "$(ls "$SESSION_BASE")"
+    echo 'saved to user memory' >"$SESSION_BASE/CLAUDE.md"
+    out="$(cd "$CLAUDE_HOME" && merge_out_user_claude_md 2>&1)$(cat "$_a_dir"/CLAUDE.md.unmerged-*)"
+    case "$out" in
+        *"edits the live one"*"saved to user memory"*) pass "kib global: memory saved beside the live file is kept, and named" ;;
+        *) fail "kib global lost a CLAUDE.md written to the config dir" "$out" ;;
+    esac
+    # A dotfiles link points outside that box, where only a copy can carry the rules in.
+    mv "$CLAUDE_HOME/CLAUDE.md" "$_a_dir/dotfile" && ln -s "$_a_dir/dotfile" "$CLAUDE_HOME/CLAUDE.md"
+    (cd "$CLAUDE_HOME" && place_user_claude_md)
+    is "kib global: a linked CLAUDE.md is still staged" x "$(cat "$SESSION_BASE/CLAUDE.md")"
     ln -s "$CLAUDE_HOME" "$_a_dir/other-name"
     # shellcheck disable=SC2016 # the inner bash expands them
     allow "kib global: ~/.claude is recognised under another name" \
@@ -251,6 +264,7 @@ t_global_repo() {
 t_global_repo
 
 # What a launch passes on: the limited view and private plugins in ~/.claude, neither elsewhere.
+# shellcheck disable=SC2030 # a subshell on purpose: nothing it sets may leak
 _a_launch_args() ( # <project>: runs the real launch steps with nothing behind them
     # shellcheck source=SCRIPTDIR/../../host/redaction.sh
     . "$KIB_ROOT/host/redaction.sh"
@@ -270,6 +284,15 @@ _a_launch_args() ( # <project>: runs the real launch steps with nothing behind t
     bind_shared_assets
     printf '%s\n' "${ARGS[@]}" "links: $(find "$SHARED_BASE" -type l | tr '\n' ' ')"
 )
+_a_attach() ( # <project>
+    # shellcheck source=SCRIPTDIR/../../host/redaction.sh
+    . "$KIB_ROOT/host/redaction.sh"
+    _view_running() { true; }
+    docker() { true; }
+    local HOME="$_a_dir" CNAME=x VIEW_STATE="$_a_dir/only/views/x"
+    PATTERNS_STATE="$VIEW_STATE.patterns"
+    cd "$1" && verify_redaction_attach 2>&1 && echo attached
+)
 t_global_launch() {
     _a_fixture
     # shellcheck source=SCRIPTDIR/../../host/global.sh
@@ -286,9 +309,19 @@ t_global_launch() {
     out="$(_a_launch_args "$_a_dir/.claude")" # the shared dir still has the last launch's plugins link
     case "$out" in
         *plugins*) fail "a session on ~/.claude reaches the shared plugin records" "$out" ;;
-        *"--scope-file $KIB_ROOT/guest/policy/claude-home.scope"*skills*) pass "kib global: ~/.claude gets the limited view and private plugins" ;;
+        *"--scope-file $_a_dir/only/views/x.scope"*skills*) pass "kib global: ~/.claude gets the limited view and private plugins" ;;
         *) fail "a session on ~/.claude is not limited to its scope" "$out" ;;
     esac
+    # A box from an older kib has no scope on record: it sees everything, so nobody may join it.
+    out="$(_a_attach "$_a_dir/.claude")"
+    is "kib global: a box limited to the current scope may be joined" "attached" "$out"
+    rm -f "$_a_dir/only/views/x.scope"
+    case "$(_a_attach "$_a_dir/.claude")" in
+        *attached*) fail "kib global joined a box that sees all of ~/.claude" "" ;;
+        *"Refusing to attach"*) pass "kib global: a box without the scope is refused" ;;
+        *) fail "the attach check did not run" "" ;;
+    esac
+    is "an ordinary project is joined as before" "attached" "$(_a_attach "$_a_dir/project")"
     rm -rf "$_a_dir"
 }
 

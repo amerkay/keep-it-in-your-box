@@ -47,9 +47,6 @@ ensure_claude_home() {
     echo "🆕 kib: no ~/.claude yet — created a fresh skeleton (first login populates it)." >&2
 }
 
-# Is ~/.claude itself the project (`kib global`)? By inode, so no other spelling of it slips past.
-in_claude_home() { [ "$PWD" -ef "$HOME/.claude" ]; }
-
 # ── Sandbox policy → managed-policy CLAUDE.md ────────────────────
 # Bound :ro at Claude's Linux managed-policy path (the box is Linux whatever the host is), so
 # it loads in EVERY in-box session ahead of user and project memory, cannot be dropped by a
@@ -120,7 +117,8 @@ place_user_claude_md() {
     local md="$SESSION_BASE/CLAUDE.md"
     backup_user_claude_md >/dev/null # also catches writers kib never sees, between launches
     # There the project's CLAUDE.md IS this file, live: a copy would load twice and fold back stale.
-    if [ -f "$CLAUDE_HOME/CLAUDE.md" ] && ! in_claude_home; then
+    # Not if it is a link: its target is outside that box.
+    if [ -f "$CLAUDE_HOME/CLAUDE.md" ] && { ! in_claude_home || [ -L "$CLAUDE_HOME/CLAUDE.md" ]; }; then
         cp "$CLAUDE_HOME/CLAUDE.md" "$md.kib.tmp" && mv "$md.kib.tmp" "$md"
         cp "$md" "$(_claude_md_base)" # what each side changed is judged against this
     else
@@ -157,15 +155,17 @@ _claude_md_is_history() {
 
 # Stages <dst>.kib.tmp: the box's <src> folded over the host's <dst>, judged against <base>, the
 # copy kib staged in. Prints why only a person can settle it, and then stages nothing.
-_stage_fold() { # <dst> <base> <src>
-    local dst="$1" base="$2" src="$3" why=""
+_merge_text() { git merge-file -p "$1" "$2" "$3"; }
+_merge_json() { kib_py host.json_merge merge "$1" "$2" "$3"; }
+_stage_fold() { # <_merge_text|_merge_json> <dst> <base> <src>
+    local merge="$1" dst="$2" base="$3" src="$4" why=""
     if [ ! -f "$dst" ] || cmp -s "$dst" "$base" 2>/dev/null; then
         (umask 077 && cp "$src" "$dst.kib.tmp") || rm -f "$dst.kib.tmp"
         return 0
     fi
     if [ ! -f "$base" ]; then
         why="kib has no copy from launch to tell which side edited it"
-    elif ! (umask 077 && git merge-file -p "$dst" "$base" "$src" >"$dst.kib.tmp") 2>/dev/null; then
+    elif ! (umask 077 && "$merge" "$dst" "$base" "$src" >"$dst.kib.tmp") 2>/dev/null; then
         why="the edits clash"
     fi
     [ -z "$why" ] || rm -f "$dst.kib.tmp"
@@ -197,8 +197,10 @@ merge_out_user_claude_md() {
     if _claude_md_is_history "$src"; then
         # 2026-11-25: a box holding a 5-day-old copy "folded" it over every later edit.
         why="the box's copy is an older version of it (in $CLAUDE_HOME/backups/), not an edit"
+    elif in_claude_home && [ ! -f "$base" ]; then
+        why="a \`kib global\` session edits the live one, in its project folder"
     else
-        why="$(_stage_fold "$dst" "$base" "$src")"
+        why="$(_stage_fold _merge_text "$dst" "$base" "$src")"
     fi
     if [ -n "$why" ]; then
         _park_unmerged "$src" "$why"
@@ -417,7 +419,7 @@ merge_out_shared_settings() {
                 "so it was NOT merged back into ~/.claude/$f."
             continue
         }
-        why="$(_stage_fold "$dst" "$(_settings_base "$f")" "$src")"
+        why="$(_stage_fold _merge_json "$dst" "$(_settings_base "$f")" "$src")"
         if [ -n "$why" ]; then
             _park_unmerged "$src" "$why"
             continue
