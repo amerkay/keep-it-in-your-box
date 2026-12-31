@@ -2,7 +2,7 @@
 # `.kibignore` redaction + the host-executed-config guard: the view (host/view, run here as an
 # NFS server the VM mounts) and the launch-time opt-out report, behind one small interface.
 #
-# Reads:  KIB_ROOT KIB_VIEW KIB_HOST_ONLY CNAME PWD VIEW_STATE VIEW_MNT PATTERNS_STATE
+# Reads:  KIB_ROOT KIB_VIEW KIB_SCOPE_FILE KIB_HOST_ONLY CNAME PWD VIEW_STATE VIEW_MNT PATTERNS_STATE
 #         PROJECT_RULES EPHEMERAL
 # Writes: REDACTION_ARGS
 # shellcheck disable=SC2034  # REDACTION_ARGS is consumed in host/lifecycle.sh
@@ -138,6 +138,11 @@ prepare_redaction() {
     # allow_other: rootful Docker is root, and FUSE refuses every other user without it.
     view=("$KIB_VIEW" nfs --src "$PWD" --patterns-file "$PATTERNS_STATE"
         --guard-file "$KIB_GUARD_FILE_HOST")
+    if in_claude_home; then
+        view+=(--scope-file "$KIB_SCOPE_FILE")
+        echo "🔒 kib: this session is on ~/.claude: it sees your rules, skills and settings," \
+            "never logins, transcripts or memories." >&2
+    fi
     if engine_native; then
         view[1]=fuse && view+=(--mnt "$VIEW_MNT") && mkdir -p "$VIEW_MNT"
         ! engine_rootful || view+=(--allow-other)

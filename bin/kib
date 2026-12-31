@@ -20,6 +20,8 @@ kib — run Claude Code in a Docker sandbox, one container per project.
 
   kib [claude] [args…]        start (or attach to) this project's session
   kib exec <cmd> [args…]      run a command inside the box  (kib exec bash)
+  kib global [args…]          a session on ~/.claude, as a git repo of your own rules, skills and
+                              settings; logins, transcripts and memories stay hidden from it
   kib broker add [name …]     put an MCP behind the broker (bare = ask the questions)
   kib broker <verb> [name]    login | logout | status | probe   (host-only credentials)
   kib mcp adopt <name>        move an inline-credential MCP into the broker
@@ -110,7 +112,7 @@ case "$VERB" in
         usage
         exit 0
         ;;
-    claude | exec | broker | mcp | audit | build | sleep-monitor | stats | engine) ;;
+    claude | exec | global | broker | mcp | audit | build | sleep-monitor | stats | engine) ;;
     *)
         printf '❌ kib: unknown verb %s\n\n' "$VERB" >&2
         usage >&2
@@ -126,7 +128,7 @@ esac
 # intercepted before any container exists. `mcp adopt` and `audit` DO read the project.
 _dir_guard_exempt() {
     case "$VERB" in
-        broker | build | sleep-monitor | stats | engine) return 0 ;;
+        global | broker | build | sleep-monitor | stats | engine) return 0 ;; # global picks its own
         claude)
             local -a a=("$@")
             while [ "${a[0]:-}" = claude ]; do a=("${a[@]:1}"); done
@@ -167,6 +169,15 @@ fi
 
 # shellcheck source=SCRIPTDIR/../host/_load.sh
 . "$KIB_ROOT/host/_load.sh"
+
+# From here on an ordinary session, whose project is ~/.claude (host/global.sh).
+if [ "$VERB" = global ]; then
+    kib_resolve_paths
+    ensure_claude_home
+    global_repo_prepare
+    cd "$CLAUDE_HOME"
+    VERB=claude
+fi
 
 # Every docker call below targets the VM's engine (docs/vm.md). Verbs that never touch docker
 # stay off it, so they work with no VM.

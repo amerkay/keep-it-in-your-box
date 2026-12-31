@@ -203,7 +203,99 @@ t_shared_settings_roundtrip() {
 
 t_shared_settings_roundtrip
 
+# `kib global`: ~/.claude as a git repo that can only ever hold the scope's names.
+t_global_repo() {
+    _a_fixture
+    # shellcheck source=SCRIPTDIR/../../host/global.sh
+    . "$KIB_ROOT/host/global.sh"
+    local HOME="$_a_dir" out # in_claude_home asks about $HOME/.claude
+    CLAUDE_HOME="$_a_dir/.claude"
+    mkdir -p "$CLAUDE_HOME"/{skills/eta,skills/synced/x,projects/p/memory,plugins,backups}
+    for out in CLAUDE.md settings.json .credentials.json .claude.json history.jsonl daemon.log \
+        CLAUDE.md.tmp.1.ab skills/eta/SKILL.md skills/synced/x/SKILL.md projects/p/t.jsonl \
+        projects/p/memory/MEMORY.md plugins/installed_plugins.json backups/CLAUDE.md.1; do
+        echo x >"$CLAUDE_HOME/$out"
+    done
+    global_repo_prepare 2>/dev/null
+    git -C "$CLAUDE_HOME" add -A
+    is "kib global: \`git add -A\` on the host takes the scope's names and nothing else" \
+        ".gitignore CLAUDE.md settings.json skills/eta/SKILL.md" \
+        "$(git -C "$CLAUDE_HOME" ls-files | tr '\n' ' ' | sed 's/ $//')"
+
+    echo '!/projects' >>"$CLAUDE_HOME/.gitignore"
+    is "kib global: a loosened .gitignore is put back, silently" "$(_global_gitignore)" \
+        "$(global_repo_prepare 2>&1)$(cat "$CLAUDE_HOME/.gitignore")"
+    echo 'my own' >"$CLAUDE_HOME/.gitignore"
+    out="$(global_repo_prepare 2>&1)"
+    case "$out$(cat "$CLAUDE_HOME/.gitignore")" in
+        *"is your own"*"my own") pass "kib global: a .gitignore kib did not write is kept, and named" ;;
+        *) fail "kib global replaced the user's own .gitignore" "$out" ;;
+    esac
+
+    # The project's CLAUDE.md is canonical itself there, so no session copy may shadow it.
+    echo stale >"$SESSION_BASE/CLAUDE.md"
+    (cd "$CLAUDE_HOME" && place_user_claude_md)
+    is "kib global: no second CLAUDE.md is staged" "" "$(ls "$SESSION_BASE")"
+    ln -s "$CLAUDE_HOME" "$_a_dir/other-name"
+    # shellcheck disable=SC2016 # the inner bash expands them
+    allow "kib global: ~/.claude is recognised under another name" \
+        bash -c 'HOME=$1; . "$2/host/core.sh"; . "$2/host/config.sh"; cd "$1/other-name" && in_claude_home' \
+        _ "$_a_dir" "$KIB_ROOT"
+    # shellcheck disable=SC2016 # the inner bash expands them
+    allow "kib global: a folder inside ~/.claude is an ordinary project" \
+        bash -c 'HOME=$1; . "$2/host/core.sh"; . "$2/host/config.sh"; cd "$1/.claude/skills" && ! in_claude_home' \
+        _ "$_a_dir" "$KIB_ROOT"
+    rm -rf "$_a_dir"
+}
+
+t_global_repo
+
+# What a launch passes on: the limited view and private plugins in ~/.claude, neither elsewhere.
+_a_launch_args() ( # <project>: runs the real launch steps with nothing behind them
+    # shellcheck source=SCRIPTDIR/../../host/redaction.sh
+    . "$KIB_ROOT/host/redaction.sh"
+    # shellcheck source=SCRIPTDIR/../../host/lifecycle.sh
+    . "$KIB_ROOT/host/lifecycle.sh"
+    engine_native() { false; }
+    detach_pgrp() { printf 'run: %s\n' "$*" >&3; }
+    vm_view_mount() { :; }
+    _view_ready() { true; }
+    local HOME="$_a_dir" KIB_HOST_ONLY="$_a_dir/only" KIB_VIEW=/bin/true
+    local SHARED_BASE="$_a_dir/shared"
+    VIEW_STATE="$KIB_HOST_ONLY/views/x" PATTERNS_STATE="$KIB_HOST_ONLY/views/x.patterns" VIEW_MNT=/mnt/x
+    ARGS=()
+    : & # the launch reads $! after each detach
+    cd "$1" || exit 1
+    prepare_redaction 3>&1 >/dev/null 2>&1
+    bind_shared_assets
+    printf '%s\n' "${ARGS[@]}" "links: $(find "$SHARED_BASE" -type l | tr '\n' ' ')"
+)
+t_global_launch() {
+    _a_fixture
+    # shellcheck source=SCRIPTDIR/../../host/global.sh
+    . "$KIB_ROOT/host/global.sh"
+    local out
+    CLAUDE_HOME="$_a_dir/.claude"
+    mkdir -p "$_a_dir"/{.claude,project}
+    out="$(_a_launch_args "$_a_dir/project")"
+    case "$out" in
+        *--scope-file*) fail "an ordinary project got ~/.claude's limited view" "$out" ;;
+        *"run: /bin/true nfs"*"/plugins:/run/kib/shared/plugins"*) pass "kib global: an ordinary project is unchanged" ;;
+        *) fail "the launch steps did not run" "$out" ;;
+    esac
+    out="$(_a_launch_args "$_a_dir/.claude")" # the shared dir still has the last launch's plugins link
+    case "$out" in
+        *plugins*) fail "a session on ~/.claude reaches the shared plugin records" "$out" ;;
+        *"--scope-file $KIB_ROOT/guest/policy/claude-home.scope"*skills*) pass "kib global: ~/.claude gets the limited view and private plugins" ;;
+        *) fail "a session on ~/.claude is not limited to its scope" "$out" ;;
+    esac
+    rm -rf "$_a_dir"
+}
+
+t_global_launch
+
 # A box-planted symlink must never make the host copy its target into canonical.
+# shellcheck disable=SC2031 # _a_launch_args changes its own copy; _a_fixture sets this one
 t_merge_out_drops_planted_links() {
     _a_fixture
     local SHARED_BASE="$_a_dir/shared" PLACEHOLDER_CRED_CPATH=/run/kib/placeholder-cred

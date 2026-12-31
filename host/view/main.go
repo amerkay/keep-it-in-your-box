@@ -3,6 +3,7 @@
 //
 //	kib-view nfs  --src DIR --patterns-file F --guard-file F   serve NFS; prints "<port> <secret>"
 //	kib-view fuse --src DIR --patterns-file F --guard-file F --mnt DIR   (Linux) mount with FUSE
+//	  either with --scope-file F   show only the top-level names F lists
 //	kib-view optouts GUARD RULES   project '!' rules that un-redact, one per line
 //	kib-view tightens OLD NEW      exit 0 if NEW can only withhold more, else 5
 //	kib-view match RULES           the NUL-separated paths on stdin that RULES covers, likewise
@@ -98,6 +99,7 @@ func serve(mode string, args []string) {
 	// "No rules" is an EMPTY file, never a missing flag.
 	patterns := fl.String("patterns-file", "", "the project's staged rules")
 	guardFile := fl.String("guard-file", "", "kib's guard rules")
+	scopeFile := fl.String("scope-file", "", "serve only the top-level names this lists")
 	_ = fl.Parse(args)
 	if *src == "" || *patterns == "" || *guardFile == "" || (mode == "fuse") != (*mnt != "") {
 		die(exitUsage, "kib-view: --src, --patterns-file and --guard-file are required; --mnt with fuse only")
@@ -107,6 +109,11 @@ func serve(mode string, args []string) {
 	v, err := newView(*src, rules)
 	if err != nil {
 		die(1, "kib-view: %v", err)
+	}
+	if *scopeFile != "" {
+		if v.scope, err = LoadScope(*scopeFile); err != nil {
+			die(1, "kib-view: %v", err)
+		}
 	}
 	logf("kib-view: %s src=%s rules=%v", mode, v.src, rules)
 	if mode == "fuse" {

@@ -47,6 +47,9 @@ ensure_claude_home() {
     echo "🆕 kib: no ~/.claude yet — created a fresh skeleton (first login populates it)." >&2
 }
 
+# Is ~/.claude itself the project (`kib global`)? By inode, so no other spelling of it slips past.
+in_claude_home() { [ "$PWD" -ef "$HOME/.claude" ]; }
+
 # ── Sandbox policy → managed-policy CLAUDE.md ────────────────────
 # Bound :ro at Claude's Linux managed-policy path (the box is Linux whatever the host is), so
 # it loads in EVERY in-box session ahead of user and project memory, cannot be dropped by a
@@ -116,11 +119,12 @@ verify_policy_attach() {
 place_user_claude_md() {
     local md="$SESSION_BASE/CLAUDE.md"
     backup_user_claude_md >/dev/null # also catches writers kib never sees, between launches
-    if [ -f "$CLAUDE_HOME/CLAUDE.md" ]; then
+    # There the project's CLAUDE.md IS this file, live: a copy would load twice and fold back stale.
+    if [ -f "$CLAUDE_HOME/CLAUDE.md" ] && ! in_claude_home; then
         cp "$CLAUDE_HOME/CLAUDE.md" "$md.kib.tmp" && mv "$md.kib.tmp" "$md"
         cp "$md" "$(_claude_md_base)" # what each side changed is judged against this
     else
-        rm -f "$md" "$(_claude_md_base)" # absent on a fresh install, or deleted since the last launch
+        rm -f "$md" "$(_claude_md_base)" # or absent: a fresh install, or deleted since the last launch
     fi
 }
 _claude_md_base() { echo "${SESSION_BASE%/*}/CLAUDE.md.base"; } # beside the session, not in it

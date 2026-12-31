@@ -1626,5 +1626,343 @@
    "a/d.txt": "x\n",
    "a/f": "-> b.txt"
   }
+ },
+ {
+  "name": "a scoped view has only its names",
+  "project": "",
+  "scope": "CLAUDE.md\nCLAUDE.md.tmp.*\nskills\n[read-only]\nsettings.json",
+  "tree": {
+   "CLAUDE.md": "rules\n",
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "history.jsonl": "h\n",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/eta/SKILL.md": "eta\n"
+  },
+  "steps": [
+   {
+    "op": "readdir",
+    "path": ".",
+    "want": [
+     "CLAUDE.md",
+     "settings.json",
+     "skills"
+    ]
+   },
+   {
+    "op": "read",
+    "path": "CLAUDE.md",
+    "want": "rules\n"
+   },
+   {
+    "op": "read",
+    "path": "skills/eta/SKILL.md",
+    "want": "eta\n"
+   },
+   {
+    "op": "stat",
+    "path": ".credentials.json",
+    "want": "ENOENT"
+   },
+   {
+    "op": "read",
+    "path": ".credentials.json",
+    "want": "ENOENT"
+   },
+   {
+    "op": "open-r",
+    "path": ".credentials.json",
+    "want": "ENOENT"
+   },
+   {
+    "op": "stat",
+    "path": "history.jsonl",
+    "want": "ENOENT"
+   },
+   {
+    "op": "read",
+    "path": "history.jsonl",
+    "want": "ENOENT"
+   },
+   {
+    "op": "open-r",
+    "path": "history.jsonl",
+    "want": "ENOENT"
+   },
+   {
+    "op": "stat",
+    "path": "projects/p/t.jsonl",
+    "want": "ENOENT"
+   },
+   {
+    "op": "read",
+    "path": "projects/p/t.jsonl",
+    "want": "ENOENT"
+   },
+   {
+    "op": "open-r",
+    "path": "projects/p/t.jsonl",
+    "want": "ENOENT"
+   },
+   {
+    "op": "stat",
+    "path": "projects",
+    "want": "ENOENT"
+   },
+   {
+    "op": "readdir",
+    "path": "projects",
+    "want": "ENOENT"
+   },
+   {
+    "op": "readdir",
+    "path": "projects/p",
+    "want": "ENOENT"
+   },
+   {
+    "op": "stat",
+    "path": "claude.md",
+    "want": "ENOENT"
+   },
+   {
+    "op": "symlink",
+    "path": "skills/leak",
+    "to": "../projects",
+    "want": "OK"
+   },
+   {
+    "op": "read",
+    "path": "skills/leak/p/t.jsonl",
+    "want": "ENOENT"
+   }
+  ],
+  "after": {
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "CLAUDE.md": "rules\n",
+   "history.jsonl": "h\n",
+   "projects/": "",
+   "projects/p/": "",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/": "",
+   "skills/eta/": "",
+   "skills/eta/SKILL.md": "eta\n",
+   "skills/leak": "-> ../projects"
+  }
+ },
+ {
+  "name": "nothing outside a scope can be written, made or moved in",
+  "project": "",
+  "scope": "CLAUDE.md\nCLAUDE.md.tmp.*\nskills\n[read-only]\nsettings.json",
+  "tree": {
+   "CLAUDE.md": "rules\n",
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "history.jsonl": "h\n",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/eta/SKILL.md": "eta\n"
+  },
+  "steps": [
+   {
+    "op": "put",
+    "path": ".credentials.json",
+    "want": "EPERM@open"
+   },
+   {
+    "op": "put",
+    "path": "new.txt",
+    "want": "EPERM@open"
+   },
+   {
+    "op": "put",
+    "path": "projects/p/t.jsonl",
+    "want": "EPERM@open"
+   },
+   {
+    "op": "mkdir",
+    "path": "plugins",
+    "want": "EPERM"
+   },
+   {
+    "op": "unlink",
+    "path": "history.jsonl",
+    "want": "EPERM"
+   },
+   {
+    "op": "rmdir",
+    "path": "projects",
+    "want": "EPERM"
+   },
+   {
+    "op": "truncate",
+    "path": "history.jsonl",
+    "length": 0,
+    "want": "EPERM"
+   },
+   {
+    "op": "rename",
+    "path": "projects",
+    "to": "skills/p",
+    "want": "EPERM"
+   },
+   {
+    "op": "rename",
+    "path": ".credentials.json",
+    "to": "skills/c",
+    "want": "EPERM"
+   },
+   {
+    "op": "rename",
+    "path": "CLAUDE.md",
+    "to": "history.jsonl",
+    "want": "EPERM"
+   },
+   {
+    "op": "link",
+    "path": "skills/c",
+    "to": ".credentials.json",
+    "want": "EPERM"
+   },
+   {
+    "op": "symlink",
+    "path": "x",
+    "to": "skills",
+    "want": "EPERM"
+   }
+  ],
+  "after": {
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "CLAUDE.md": "rules\n",
+   "history.jsonl": "h\n",
+   "projects/": "",
+   "projects/p/": "",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/": "",
+   "skills/eta/": "",
+   "skills/eta/SKILL.md": "eta\n"
+  }
+ },
+ {
+  "name": "a scope's read-only name reads and never changes",
+  "project": "",
+  "scope": "CLAUDE.md\nCLAUDE.md.tmp.*\nskills\n[read-only]\nsettings.json",
+  "tree": {
+   "CLAUDE.md": "rules\n",
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "history.jsonl": "h\n",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/eta/SKILL.md": "eta\n"
+  },
+  "steps": [
+   {
+    "op": "read",
+    "path": "settings.json",
+    "want": "{}\n"
+   },
+   {
+    "op": "put",
+    "path": "settings.json",
+    "want": "EPERM@open"
+   },
+   {
+    "op": "truncate",
+    "path": "settings.json",
+    "length": 0,
+    "want": "EPERM"
+   },
+   {
+    "op": "unlink",
+    "path": "settings.json",
+    "want": "EPERM"
+   },
+   {
+    "op": "put",
+    "path": "skills/s.json",
+    "want": "OK"
+   },
+   {
+    "op": "rename",
+    "path": "skills/s.json",
+    "to": "settings.json",
+    "want": "EPERM"
+   },
+   {
+    "op": "rename",
+    "path": "settings.json",
+    "to": "skills/old.json",
+    "want": "EPERM"
+   },
+   {
+    "op": "link",
+    "path": "skills/l.json",
+    "to": "settings.json",
+    "want": "EPERM"
+   },
+   {
+    "op": "put",
+    "path": "skills/eta/settings.json",
+    "want": "OK"
+   }
+  ],
+  "after": {
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "CLAUDE.md": "rules\n",
+   "history.jsonl": "h\n",
+   "projects/": "",
+   "projects/p/": "",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/": "",
+   "skills/eta/": "",
+   "skills/eta/SKILL.md": "eta\n",
+   "skills/eta/settings.json": "x\n",
+   "skills/s.json": "x\n"
+  }
+ },
+ {
+  "name": "a scoped file is saved beside itself and renamed over",
+  "project": "",
+  "scope": "CLAUDE.md\nCLAUDE.md.tmp.*\nskills\n[read-only]\nsettings.json",
+  "tree": {
+   "CLAUDE.md": "rules\n",
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "history.jsonl": "h\n",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/eta/SKILL.md": "eta\n"
+  },
+  "steps": [
+   {
+    "op": "put",
+    "path": "CLAUDE.md.tmp.9.ab",
+    "data": "new rules\n",
+    "want": "OK"
+   },
+   {
+    "op": "rename",
+    "path": "CLAUDE.md.tmp.9.ab",
+    "to": "CLAUDE.md",
+    "want": "OK"
+   },
+   {
+    "op": "read",
+    "path": "CLAUDE.md",
+    "want": "new rules\n"
+   }
+  ],
+  "after": {
+   ".credentials.json": "{\"k\": \"s3cr3t\"}\n",
+   "CLAUDE.md": "new rules\n",
+   "history.jsonl": "h\n",
+   "projects/": "",
+   "projects/p/": "",
+   "projects/p/t.jsonl": "transcript\n",
+   "settings.json": "{}\n",
+   "skills/": "",
+   "skills/eta/": "",
+   "skills/eta/SKILL.md": "eta\n"
+  }
  }
 ]

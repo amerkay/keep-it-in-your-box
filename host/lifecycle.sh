@@ -137,6 +137,26 @@ _bind_shared_asset() { # <asset name> <mount opts>
     fi
 }
 
+# One open tier: host/config.sh has the why. All five mount WRITABLE, so an install or an authored
+# skill lands in canonical exactly as it would on the host, and the entrypoint needs only one
+# symlink each. What they AUTO-run is detected at teardown (validate_shared_assets), never merely an
+# executable file: that rule was tried and thrown away.
+bind_shared_assets() {
+    local _entry
+    for _entry in ${KIB_ASSETS_OPEN:-}; do
+        # A session on ~/.claude has its config dir elsewhere (SESSION_CDIR), so Claude finds the
+        # shared plugin records' paths invalid and may drop them for every project. Private there.
+        if [ "$_entry" = plugins ] && in_claude_home; then
+            [ ! -L "$SHARED_BASE/plugins" ] || rm -f "$SHARED_BASE/plugins"
+            continue
+        fi
+        # Always present, so the entrypoint has something to symlink: with no dir there is
+        # nowhere in the box for `/agents`, skill authoring or `/plugin install` to land.
+        mkdir -p "$CLAUDE_HOME/$_entry" 2>/dev/null || true
+        _bind_shared_asset "$_entry" ""
+    done
+}
+
 # The entrypoint touches this as its last root step, just before it execs `sleep infinity`: an
 # exec any sooner lands mid-setup (no home dir yet, a chown walking the tree under us). Not
 # `docker top`, which gVisor cannot answer.
@@ -372,17 +392,7 @@ start_container() {
     # before they re-enter canonical. Binding canonical rw here — as this once did — let a
     # sandboxed session write the settings.json a HOST `claude` loads.
 
-    # One open tier — host/config.sh has the why. All five mount WRITABLE, so an install or an
-    # authored skill lands in canonical exactly as it would on the host, and the entrypoint needs
-    # only one symlink each. What they AUTO-run is detected at teardown (validate_shared_assets),
-    # never merely an executable file: that rule was tried and thrown away.
-    local _entry
-    for _entry in ${KIB_ASSETS_OPEN:-}; do
-        # Always present, so the entrypoint has something to symlink: with no dir there is
-        # nowhere in the box for `/agents`, skill authoring or `/plugin install` to land.
-        mkdir -p "$CLAUDE_HOME/$_entry" 2>/dev/null || true
-        _bind_shared_asset "$_entry" ""
-    done
+    bind_shared_assets
 
     # The one host→container route: -p 127.0.0.1:N:N per `kib --publish N`. Nothing by default,
     # and fixed here at creation — verify_publish_attach guards the attach path. (host/net.sh)

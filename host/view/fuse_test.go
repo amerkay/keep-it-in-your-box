@@ -127,6 +127,7 @@ func mount(t *testing.T, src string, rules []Rule) (string, *view) {
 func TestMount(t *testing.T) {
 	forEachCase(t, func(t *testing.T, c fsCase, src string, rules []Rule) {
 		mnt, v := mount(t, src, rules)
+		v.scope = c.scope()
 		for _, s := range c.Steps {
 			got, want := fmt.Sprint(step(mnt, src, s)), fmt.Sprint(s["want"])
 			if got != want && !kernelRefused(got, want) && !unreachable(v, s["path"].(string), got) {

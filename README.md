@@ -109,6 +109,7 @@ Nothing to set up and nothing to migrate: your `~/.claude` stays exactly as it i
 cc                      # launch Claude Code in the sandbox
 kib exec bash           # a shell in the sandbox
 kib exec python app.py  # run anything else in there
+kib global              # edit your own ~/.claude rules and skills, with git diffs
 kib broker status       # every brokered route
 kib audit               # what would the host execute out of this repo?
 kib help                # the full verb table
@@ -117,6 +118,7 @@ kib --publish=3000      # reach a dev server in the box at http://127.0.0.1:3000
 ```
 
 - **Verbs win over programs.** `kib bash` is an *error*, not a shell — pass-through is explicit, via `kib exec`.
+- **Your global rules can have a history.** `kib global` turns `~/.claude` into a git repo and opens a session on it that sees only your `CLAUDE.md`, settings, skills, agents, commands and hooks. Logins, transcripts and memories do not exist in there, and the `.gitignore` kib writes keeps them out of your commits on the host too. How to start, and share it with a second machine: [`docs/global-config.md`](docs/global-config.md).
 - **Ports are opt-in and loopback-only.** A box publishes nothing by default, so `--publish` is the only route from your browser. Bind the server to `0.0.0.0` inside (`vite --host`, `next dev -H 0.0.0.0`) or the published port has nothing to forward to.
 - **Tools install per project.** The box ships only the basics: `git`, `gh`, `python3`, `uv`, `nvm`, `pixi` and Chrome's libraries — no Node, no browser, no database. The agent installs what a project needs (`nvm install`, `uv python install`, `pixi global install postgresql`, a `chrome-headless-shell`) into that project's `~/.cache`, where it persists across sessions and never touches your host. That can reach 2–3 GB per project, reclaimed once the project has been closed for `cleanup_days` (default 14). How it works: [`userspace-tools.md`](docs/design-notes/userspace-tools.md).
 - **Upgrading from `--node-version`?** Run `kib build` once. The flag now only warns: run `nvm install` in the session instead. On macOS the VM restarts once to drop the old Node cache share, at the first launch with no other kib session open.

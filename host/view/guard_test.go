@@ -234,3 +234,45 @@ func TestStatStaysBeneath(t *testing.T) {
 		t.Error("stat followed a symlink out of the project")
 	}
 }
+
+// kib's own list for ~/.claude: the private half stays out, whatever is added to the list later.
+func TestClaudeHomeScope(t *testing.T) {
+	s, err := LoadScope("../../guest/policy/claude-home.scope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".credentials.json", ".claude.json", ".claude.json.backup", "projects",
+		"projects/x/memory/MEMORY.md", "history.jsonl", "file-history", "paste-cache", "backups",
+		"plugins", "sessions", "shell-snapshots", "daemon.log", ".claude", ".mcp.json", ".envrc", ".vscode",
+		"CLAUDE.md.kib.tmp", "Skills", "a-file-from-a-newer-claude"} {
+		if !s.hides(p) {
+			t.Errorf("%s is visible in a session on ~/.claude", p)
+		}
+	}
+	for _, p := range []string{"", ".git/index.lock", "CLAUDE.md", "CLAUDE.md.tmp.1.ab", "skills/eta/SKILL.md", "settings.json"} {
+		if s.hides(p) {
+			t.Errorf("%q is hidden from a session on ~/.claude", p)
+		}
+	}
+	for _, p := range []string{"settings.json", ".gitignore"} {
+		if !s.locks(p) {
+			t.Errorf("%s is writable in a session on ~/.claude", p)
+		}
+	}
+	if _, err := LoadScope("no-such-file"); err == nil {
+		t.Error("a missing scope file reads as no limit")
+	}
+}
+
+// Over NFS an open file is moved aside to a silly name in its own folder, here the scoped root.
+func TestScopedRootMovesOpenFileAside(t *testing.T) {
+	v := scratchView(t, "", "CLAUDE.md", "history.jsonl")
+	v.scope = ParseScope([]string{"CLAUDE.md"})
+	alias := ".nfs" + strings.Repeat("0a", 12)
+	if errno := v.rename("CLAUDE.md", alias, 0); errno != 0 {
+		t.Errorf("an open CLAUDE.md could not be moved aside: %v", errno)
+	}
+	if v.rename("history.jsonl", ".nfs"+strings.Repeat("0b", 12), 0) == 0 {
+		t.Error("a silly rename carried a hidden file into the scope")
+	}
+}

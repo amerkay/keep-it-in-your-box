@@ -174,6 +174,17 @@ def test_uncommitted_project_config_is_warn_class(
     assert any(rel in line and needle in line for line in findings.project)
 
 
+def test_the_claude_home_audit_skips_project_configs_only(git_repo: Callable[..., Path]) -> None:
+    """In ~/.claude every installed plugin is a project config; asset_scan reports those trees."""
+    repo = git_repo("home")
+    write(repo, "plugins/x/.claude-plugin/plugin.json", '{"name": "x"}')
+    args = ["--top", str(repo), "--mode", "launch"]
+    assert gitaudit.main(args) == cli.FAIL
+    assert gitaudit.main([*args, "--no-project-configs"]) == cli.OK
+    git(repo, "config", "core.fsmonitor", "/tmp/x.sh")
+    assert gitaudit.main([*args, "--no-project-configs"]) == cli.REFUSED
+
+
 def test_a_gitignored_project_config_is_still_reported(git_repo: Callable[..., Path]) -> None:
     """`.claude/settings.local.json` is the file Claude writes "always allow" into, and most
     repos (or the user's global excludes) ignore it — plain `git status` hides it, which made

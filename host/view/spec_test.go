@@ -15,10 +15,19 @@ import (
 
 type fsCase struct {
 	Name, Project string
+	Scope         string
 	Tree          map[string]string
 	Drop          []string
 	Steps         []map[string]any
 	After         map[string]string
+}
+
+// scope is the case's --scope-file, nil without one.
+func (c fsCase) scope() *Scope {
+	if c.Scope == "" {
+		return nil
+	}
+	return ParseScope(lines(c.Scope))
 }
 
 func errName(err error) string {

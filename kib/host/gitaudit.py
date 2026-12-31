@@ -420,13 +420,15 @@ def audit_project_configs(top: str, stamp: str | None = None) -> list[str]:
     return found
 
 
-def audit(top: str, stamp: str | None = None, tracked: str = "") -> Findings:
+def audit(
+    top: str, stamp: str | None = None, tracked: str = "", project_configs: bool = True
+) -> Findings:
     """Every check, against one repository root."""
     return Findings(
         config=audit_git_config(top) + audit_nested_gitdirs(top),
         hooks=audit_nested_hooks(top),
         tracked=audit_tracked(tracked),
-        project=audit_project_configs(top, stamp),
+        project=audit_project_configs(top, stamp) if project_configs else [],
     )
 
 
@@ -498,12 +500,17 @@ def main(argv: list[str]) -> int:
     ap.add_argument(
         "--tracked", default="", help="file of NUL-separated tracked paths .kibignore matches"
     )
+    ap.add_argument(
+        "--no-project-configs",
+        action="store_true",
+        help="skip the mixed-use config tier: *top* is ~/.claude, which asset_scan covers",
+    )
     args = ap.parse_args(argv)
 
     if not os.path.isdir(os.path.join(args.top, ".git")) and not os.path.isdir(args.top):
         return cli.OK  # not a repo (or gone) — nothing to audit, silently
 
-    findings = audit(args.top, args.hooks_stamp, args.tracked)
+    findings = audit(args.top, args.hooks_stamp, args.tracked, not args.no_project_configs)
     if not findings.any:
         return cli.OK
     report(

@@ -168,6 +168,19 @@ case "$guard_out" in
     *) fail "kib broker status from \$HOME produced unexpected output" "$(printf '%s' "$guard_out" | head -1)" ;;
 esac
 
+# `kib global` picks its own folder, so it works from $HOME, and sets the repo up before any docker.
+_g_home="$(mktemp -d)"
+mkdir -p "$_g_home/.claude"
+global_out="$(cd "$_g_home" && HOME="$_g_home" PATH="/usr/bin:/bin" KIB_CONFIG="$(mktemp -u)" \
+XDG_STATE_HOME="$_g_home/s" XDG_DATA_HOME="$_g_home/d" bash "$KIB_ROOT/bin/kib" global 2>&1 </dev/null)"
+case "$global_out:$(cat "$_g_home/.claude/.gitignore" 2>/dev/null)" in
+    *"refuses to launch"*) fail "kib global blocked from \$HOME by the dir guard" ;;
+    *"now a git repo"*"/*"*"!/CLAUDE.md"*) pass "kib global runs from \$HOME and sets ~/.claude up as a repo" ;;
+    *) fail "kib global did not set up ~/.claude" "$(printf '%s' "$global_out" | head -3)" ;;
+esac
+rm -rf "$_g_home"
+unset _g_home global_out
+
 # The collision rule: an unknown first token must NEVER launch anything. `kib bash` used to
 # exec bash; it is now an error that names the replacement.
 verb_out="$(cd "$KIB_ROOT" && bash "$KIB_ROOT/bin/kib" bash 2>&1)" && verb_rc=0 || verb_rc=$?

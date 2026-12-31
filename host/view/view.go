@@ -48,7 +48,7 @@ const (
 	file        // a masked file, or a path under one: serve its render
 	dir         // a masked directory: serve one REDACTED.md
 	inside      // under a masked directory: REDACTED.md or ENOENT
-	absent      // masked, but not on the host: ENOENT on read, still refused on write
+	absent      // masked but not on the host, or out of scope: ENOENT on read, refused on write
 )
 
 // mirrorGrace: NFS has no close, so a mirror is checked once its writes stop this long, or
@@ -77,7 +77,8 @@ type renderKey struct {
 
 type view struct {
 	src        string
-	srcfd      int // every syscall resolves beneath it
+	srcfd      int    // every syscall resolves beneath it
+	scope      *Scope // nil: the whole tree. Set before serving, never reloaded
 	rules      atomic.Pointer[ruleSet]
 	generation atomic.Uint64 // bumped on reload: no cached page survives a rule change
 	renderMu   sync.Mutex
@@ -196,6 +197,9 @@ func (v *view) classify(rel string) (kind, string) {
 	if rel == "" {
 		return pass, ""
 	}
+	if v.scope.hides(rel) {
+		return absent, topName(rel)
+	}
 	parts := strings.Split(rel, "/")
 	for i := 1; i <= len(parts); i++ {
 		anc := strings.Join(parts[:i], "/")
@@ -256,7 +260,7 @@ func (v *view) gitSensitive(rel string) bool {
 }
 
 func (v *view) protected(rel string) bool {
-	return rel != "" && (v.verdict(rel) == Protect || v.gitSensitive(rel) || silly(rel))
+	return rel != "" && (v.verdict(rel) == Protect || v.gitSensitive(rel) || silly(rel) || v.scope.locks(rel))
 }
 
 // silly: the NFS client's name for a file still open when it is unlinked or replaced
@@ -508,6 +512,9 @@ func toErrno(err error) syscall.Errno {
 // real inode, so a reload that masks a file makes it a new one to any cache.
 func (v *view) stat(rel string) (syscall.Stat_t, syscall.Errno) {
 	k, root := v.classify(rel)
+	if k == absent {
+		return syscall.Stat_t{}, syscall.ENOENT
+	}
 	statPath := rel
 	if k == file || k == dir || k == inside {
 		statPath = root
@@ -553,6 +560,8 @@ func (v *view) open(rel string, flags int) (*handle, syscall.Errno) {
 		}
 	}
 	switch k {
+	case absent:
+		return nil, syscall.ENOENT
 	case file:
 		return &handle{fd: -1, data: v.render(root)}, 0
 	case inside:
@@ -878,6 +887,8 @@ type dirent struct {
 // list reads the directory now, sorted, without . and ..
 func (v *view) list(rel string) ([]dirent, syscall.Errno) {
 	switch k, _ := v.classify(rel); k {
+	case absent:
+		return nil, syscall.ENOENT
 	case dir:
 		return []dirent{{redactedName, syscall.S_IFREG}}, 0
 	case file, inside:
@@ -895,6 +906,9 @@ func (v *view) list(rel string) ([]dirent, syscall.Errno) {
 	}
 	var out []dirent
 	for _, e := range ents {
+		if rel == "" && v.scope.hides(e.Name()) {
+			continue
+		}
 		mode := uint32(syscall.S_IFREG)
 		if e.IsDir() {
 			mode = syscall.S_IFDIR

@@ -89,7 +89,9 @@ KNOWN_PRIVATE = {
     ".claude.json.backup",
     ".claude.json.lock",
 }
-KNOWN = KNOWN_SHARED | KNOWN_PROJECT | KNOWN_PRIVATE
+# `kib global` makes ~/.claude a git repo (host/global.sh).
+KNOWN_REPO = {".git", ".gitignore", "README.md"}
+KNOWN = KNOWN_SHARED | KNOWN_PROJECT | KNOWN_PRIVATE | KNOWN_REPO
 
 GLOBAL_ONLY_DROP = ("projects", "githubRepoPaths")
 

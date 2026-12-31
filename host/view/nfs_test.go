@@ -130,6 +130,7 @@ func TestNFSSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		v.scope = c.scope()
 		f := &nfsFS{v: v}
 		for _, s := range c.Steps {
 			got, want := fmt.Sprint(nfsStep(f, src, s)), fmt.Sprint(s["want"])

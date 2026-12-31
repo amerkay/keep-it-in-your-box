@@ -34,7 +34,7 @@ _tracked_matches() { # <top> <out>
 # returning 1 for a warn-class finding would turn "you are tracking a path you asked kib to
 # hide" into "the sandbox will not start". Report mode returns the code, so it is scriptable.
 kib_audit_gate() {
-    local mode="$1" top rc=0 what="" stamp="${STATE_DIR:-}/${SLUG:-x}.hooks.seen" tracked
+    local mode="$1" top rc=0 what="" stamp="${STATE_DIR:-}/${SLUG:-x}.hooks.seen" tracked opts=()
     have_python || return 0
     top="$(_git_toplevel)"
     [ -n "$top" ] || return 0 # not a git repo — nothing to audit
@@ -47,7 +47,9 @@ kib_audit_gate() {
     # print. What comes back is one line naming which warn classes fired, for the alert below.
     tracked="$(mktemp)"
     _tracked_matches "$top" "$tracked"
-    what="$(kib_py host.gitaudit --top "$top" --mode "$mode" --tracked "$tracked" \
+    # validate_shared_assets owns those trees; here every installed plugin would read as a finding.
+    ! in_claude_home || opts+=(--no-project-configs)
+    what="$(kib_py host.gitaudit --top "$top" --mode "$mode" --tracked "$tracked" ${opts[@]+"${opts[@]}"} \
         --hooks-stamp "$stamp" --host-claude "$(host_claude_path)")" || rc=$?
     rm -f "$tracked"
     # AFTER the report, never before: refreshed first, the scan above always reads empty.
