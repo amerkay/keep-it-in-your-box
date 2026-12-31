@@ -151,6 +151,33 @@ _claude_md_is_history() {
     return 1
 }
 
+# Stages <dst>.kib.tmp: the box's <src> folded over the host's <dst>, judged against <base>, the
+# copy kib staged in. Prints why only a person can settle it, and then stages nothing.
+_stage_fold() { # <dst> <base> <src>
+    local dst="$1" base="$2" src="$3" why=""
+    if [ ! -f "$dst" ] || cmp -s "$dst" "$base" 2>/dev/null; then
+        (umask 077 && cp "$src" "$dst.kib.tmp") || rm -f "$dst.kib.tmp"
+        return 0
+    fi
+    if [ ! -f "$base" ]; then
+        why="kib has no copy from launch to tell which side edited it"
+    elif ! (umask 077 && git merge-file -p "$dst" "$base" "$src" >"$dst.kib.tmp") 2>/dev/null; then
+        why="the edits clash"
+    fi
+    [ -z "$why" ] || rm -f "$dst.kib.tmp"
+    printf '%s' "$why"
+}
+
+# Keeps the box's copy outside the session dirs: the next cold start re-copies over those.
+_park_unmerged() { # <box's copy> <why>
+    local name="${1##*/}" kept
+    kept="${SESSION_BASE%/*}/$name.unmerged-$(date +%Y%m%d-%H%M%S)"
+    (umask 077 && cp "$1" "$kept")
+    # shellcheck disable=SC2088  # the tilde is prose for the user, not a path we open
+    warn "~/.claude/$name differs between the host and this project's box and $2," \
+        "so the box's copy was NOT folded back. It is kept at $kept."
+}
+
 # The way back out, and the reason `#` memory written in a box is not lost: without it the session
 # copy is silently clobbered by the next cold start's re-copy. A three-way check against the copy
 # staged in: an untouched session copy is dropped, a host edit is never reverted, and an edit on
@@ -166,21 +193,11 @@ merge_out_user_claude_md() {
     if _claude_md_is_history "$src"; then
         # 2026-11-25: a box holding a 5-day-old copy "folded" it over every later edit.
         why="the box's copy is an older version of it (in $CLAUDE_HOME/backups/), not an edit"
-    elif [ -f "$dst" ] && ! cmp -s "$dst" "$base" 2>/dev/null; then
-        (umask 077 && git merge-file -p "$dst" "$base" "$src" >"$dst.kib.tmp") 2>/dev/null \
-            || why="the edits clash"
-        [ -f "$base" ] || why="kib has no copy from launch to tell which side edited it"
     else
-        (umask 077 && cp "$src" "$dst.kib.tmp") || rm -f "$dst.kib.tmp"
+        why="$(_stage_fold "$dst" "$base" "$src")"
     fi
-    if [ -n "${why:-}" ]; then
-        # Parked outside the session dir: the next cold start re-copies over it.
-        kept="${SESSION_BASE%/*}/CLAUDE.md.unmerged-$(date +%Y%m%d-%H%M%S)"
-        rm -f "$dst.kib.tmp"
-        cp "$src" "$kept"
-        # shellcheck disable=SC2088  # the tilde is prose for the user, not a path we open
-        warn "~/.claude/CLAUDE.md differs between the host and this project's box and $why," \
-            "so the box's copy was NOT folded back. It is kept at $kept."
+    if [ -n "$why" ]; then
+        _park_unmerged "$src" "$why"
         return 0
     fi
     # The container can outlive many terminals, so the edit may be days old: back up and say so.
@@ -367,63 +384,62 @@ stage_shared_settings() {
         # resurrected by a stale copy, and — the one that bit — a leftover single-file
         # mountpoint here is ROOT-owned, so cp fails EACCES where unlink succeeds. A fresh
         # file is also 0600 rather than inheriting whatever mode was there.
-        rm -f "$SHARED_BASE/$f" 2>/dev/null || true
+        rm -f "$SHARED_BASE/$f" "$(_settings_base "$f")" 2>/dev/null || true
         [ -f "$CLAUDE_HOME/$f" ] || continue
         (
             umask 077
             cp "$CLAUDE_HOME/$f" "$SHARED_BASE/$f"
+            cp "$SHARED_BASE/$f" "$(_settings_base "$f")" # what each side changed is judged by this
         ) \
             || warn "could not stage $f into this session — the box starts from defaults."
     done
 }
+_settings_base() { echo "${SHARED_BASE%/*}/$1.base"; } # beside the shared dir, never in the box
 
-# Under the caller's flock on ~/.claude.json.lock. A settings.json that gained a command-running
-# key is REFUSED — canonical stays untouched and the rejected copy is left in $SHARED_BASE,
-# named. keybindings.json has no command-valued keys, so it folds back unvetted.
+# Under the caller's flock on ~/.claude.json.lock. Three-way, as for CLAUDE.md: the box's copy can
+# be days old, and copied back whole it undid every host edit since. What would be written is what
+# gets vetted: a command-running key is REFUSED, canonical stays untouched and the rejected copy is
+# left in $SHARED_BASE, named.
 merge_out_shared_settings() {
-    local f src bad rc
+    local f src dst why bad rc
     for f in settings.json keybindings.json; do
-        src="$SHARED_BASE/$f"
+        src="$SHARED_BASE/$f" dst="$CLAUDE_HOME/$f"
         [ -f "$src" ] || continue
-        cmp -s "$src" "$CLAUDE_HOME/$f" 2>/dev/null && continue # unchanged — leave canonical
-        if [ "$f" = settings.json ]; then
-            # No vet, no fold-back — an unvetted settings.json is exactly what this closes.
-            have_python || {
-                warn "python3 not found on the host — cannot vet this session's settings.json," \
-                    "so it was NOT merged back into ~/.claude/settings.json."
-                continue
-            }
-            rc=0
-            bad="$(kib_py host.settings_scan scan "$src")" || rc=$?
-            case "$rc" in
-                0) ;;
-                1) # Move it aside, don't just name it in place: the next launch re-stages
-                    # canonical over $src, so a path we told the user to go and look at
-                    # would be gone by the time they looked.
-                    mv -f "$src" "$src.rejected" 2>/dev/null || true
-                    warn "this session's settings.json added a key that runs a command or" \
-                        "redirects your credentials:" \
-                        "" \
-                        "$(printf '%s\n' "$bad" | sed 's/^/    /')" \
-                        "" \
-                        "NOT merged back — ~/.claude/settings.json is unchanged. The rejected" \
-                        "copy is kept at $src.rejected if you want to look at it."
-                    continue
-                    ;;
-                *)
-                    warn "this session's settings.json is unreadable or not valid JSON —" \
-                        "not merging it back into ~/.claude/settings.json."
-                    continue
-                    ;;
-            esac
+        cmp -s "$src" "$dst" 2>/dev/null && continue
+        cmp -s "$src" "$(_settings_base "$f")" 2>/dev/null && continue # the session never edited it
+        # No vet, no fold-back — an unvetted settings.json is exactly what this closes.
+        have_python || {
+            warn "python3 not found on the host — cannot vet this session's $f," \
+                "so it was NOT merged back into ~/.claude/$f."
+            continue
+        }
+        why="$(_stage_fold "$dst" "$(_settings_base "$f")" "$src")"
+        if [ -n "$why" ]; then
+            _park_unmerged "$src" "$why"
+            continue
         fi
-        if ! (
-            umask 077
-            cp "$src" "$CLAUDE_HOME/$f.kib.tmp"
-        ) || ! mv -f "$CLAUDE_HOME/$f.kib.tmp" "$CLAUDE_HOME/$f"; then
-            rm -f "$CLAUDE_HOME/$f.kib.tmp" 2>/dev/null || true
-            warn "could not fold $f back to ~/.claude/$f."
-        fi
+        rc=0
+        bad="$(kib_py host.settings_scan scan "$dst.kib.tmp")" || rc=$?
+        case "$rc" in
+            0)
+                mv -f "$dst.kib.tmp" "$dst" && continue
+                warn "could not fold $f back to ~/.claude/$f."
+                ;;
+            1) # Move it aside, don't just name it in place: the next launch re-stages
+                # canonical over $src, so a path we told the user to go and look at
+                # would be gone by the time they looked.
+                mv -f "$src" "$src.rejected" 2>/dev/null || true
+                warn "this session's $f added a key that runs a command or" \
+                    "redirects your credentials:" \
+                    "" \
+                    "$(printf '%s\n' "$bad" | sed 's/^/    /')" \
+                    "" \
+                    "NOT merged back — ~/.claude/$f is unchanged. The rejected" \
+                    "copy is kept at $src.rejected if you want to look at it."
+                ;;
+            *) _park_unmerged "$src" "the result is unreadable or not valid JSON" ;;
+        esac
+        rm -f "$dst.kib.tmp" 2>/dev/null || true
     done
 }
 

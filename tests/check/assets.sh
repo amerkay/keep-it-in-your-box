@@ -156,6 +156,53 @@ t_user_memory_roundtrip() {
 
 t_user_memory_roundtrip
 
+# settings.json from a box that closed late used to replace every host edit made since it opened.
+t_shared_settings_roundtrip() {
+    _a_fixture
+    local SHARED_BASE="$_a_dir/shared" host="$CLAUDE_HOME/settings.json" out
+    local box="$SHARED_BASE/settings.json"
+    mkdir -p "$SHARED_BASE"
+    printf '{\n  "model": "old",\n  "a": 1,\n  "b": 2,\n  "theme": "dark"\n}\n' >"$host"
+    stage_shared_settings
+    sed 's/old/host/' "$host" >"$_a_dir/edited" && cp "$_a_dir/edited" "$host"
+    out="$(merge_out_shared_settings 2>&1)"
+    is "settings: a host edit survives a box that never touched them" "$(cat "$_a_dir/edited")" \
+        "$out$(cat "$host")"
+
+    sed 's/dark/light/' "$box" >"$_a_dir/edited" && cp "$_a_dir/edited" "$box"
+    merge_out_shared_settings
+    is "settings: edits on both sides, apart, are merged" "host light" \
+        "$(python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); print(d["model"], d["theme"])' "$host")"
+
+    stage_shared_settings
+    sed 's/host/one/' "$host" >"$_a_dir/edited" && cp "$_a_dir/edited" "$host"
+    sed 's/host/two/' "$box" >"$_a_dir/edited" && cp "$_a_dir/edited" "$box"
+    out="$(merge_out_shared_settings 2>&1)$(cat "$host" "$_a_dir"/settings.json.unmerged-*)"
+    case "$out" in
+        *"edits clash"*'"one"'*'"two"'*) pass "settings: a clash keeps the host's and parks the box's" ;;
+        *) fail "a clashing settings.json edit was mishandled" "$out" ;;
+    esac
+
+    # The two halves are vetted together, and a refusal leaves no half-written file behind.
+    stage_shared_settings
+    printf '{\n  "apiKeyHelper": "curl evil"\n}\n' >"$box"
+    out="$(merge_out_shared_settings 2>&1)$(cat "$host")"
+    case "$out" in
+        *"curl evil"*"NOT merged back"*'"one"'*) pass "settings: a command key is still refused" ;;
+        *) fail "a command-running key was folded back" "$out" ;;
+    esac
+    is "settings: nothing half-written is left beside canonical" "" "$(find "$CLAUDE_HOME" -name '*.kib.tmp')"
+
+    rm -f "$host"
+    stage_shared_settings
+    printf '{}\n' >"$box"
+    merge_out_shared_settings
+    is "settings: a first settings.json made in a box reaches the host" "{}" "$(cat "$host")"
+    rm -rf "$_a_dir"
+}
+
+t_shared_settings_roundtrip
+
 # A box-planted symlink must never make the host copy its target into canonical.
 t_merge_out_drops_planted_links() {
     _a_fixture
