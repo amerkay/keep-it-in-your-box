@@ -142,7 +142,7 @@ prepare_redaction() {
         cp "$KIB_SCOPE_FILE" "$VIEW_STATE.scope" # what this view enforces, for verify_redaction_attach
         view+=(--scope-file "$VIEW_STATE.scope")
         echo "🔒 kib: this session is on ~/.claude: it sees your rules, skills and settings," \
-            "never logins, transcripts or memories." >&2
+            "and its own transcripts and memories, never your login or another project's." >&2
     fi
     if engine_native; then
         view[1]=fuse && view+=(--mnt "$VIEW_MNT") && mkdir -p "$VIEW_MNT"

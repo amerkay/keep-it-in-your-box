@@ -9,8 +9,10 @@ kib global
 | In the session and in git | Never in either |
 |---|---|
 | `CLAUDE.md`, `settings.json`, `keybindings.json` | logins (`.credentials.json`, `.claude.json`) |
-| `skills/`, `agents/`, `commands/`, `hooks/` | transcripts and memories (`projects/`), prompt history |
+| `skills/`, `agents/`, `commands/`, `hooks/` | every project's transcripts and memories (`projects/`), prompt history |
 | `README.md`, `.gitignore` | installed plugins, caches, backups, anything new |
+
+This is about files in the folder. Claude itself works as in any project: sessions opened with `kib global` share one box, their own transcripts, `--resume`, memory and messages between sessions. Other projects' stay out of reach, as they are from every box.
 
 The list is [`guest/policy/claude-home.scope`](../guest/policy/claude-home.scope). kib writes `.gitignore` from it, so change the list there, not in `.gitignore`.
 
