@@ -233,7 +233,7 @@ One line each; the full story is in the `docs/design-notes/` file in parentheses
   reverted: it is bypassable with zero detection, because the box can `git commit` and so decides
   what "tracked" means. The anchor stays immutable; that is what makes a copy of it safe.
   (`redaction-config-guard.md`)
-- **A session on `~/.claude` (`kib global`) sees an allowlist, `guest/policy/claude-home.scope`; its `.gitignore` is generated from the same file.** Never a list of what to hide: a new Claude version adds files. Its `plugins/` stays private to that box, or Claude drops every project's plugin records. Not a separate repo with links (the fold-back replaces a link with a file) or a synced copy. (`redaction-config-guard.md`)
+- **A session on `~/.claude` sees an allowlist, `guest/policy/claude-home.scope`.** Never a list of what to hide: a new Claude version adds files. Its `plugins/` stays private to that box, or Claude may drop every project's plugin records. (`redaction-config-guard.md`)
 - **Don't add a `[mask]` section — `[redact]` is format-aware** — dotenv, JSON and YAML read as
   keys with values replaced, everything else keeps the stub. Making it a policy choice needs a
   third verdict, a precedence table and an enable path, and lets a hostile repo pick the leakier

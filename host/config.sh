@@ -198,7 +198,7 @@ merge_out_user_claude_md() {
         # 2026-11-25: a box holding a 5-day-old copy "folded" it over every later edit.
         why="the box's copy is an older version of it (in $CLAUDE_HOME/backups/), not an edit"
     elif in_claude_home && [ ! -f "$base" ]; then
-        why="a \`kib global\` session edits the live one, in its project folder"
+        why="a session on ~/.claude edits the live one, in its project folder"
     else
         why="$(_stage_fold _merge_text "$dst" "$base" "$src")"
     fi
@@ -541,6 +541,21 @@ drop_planted_links() {
         warn "this session left $f as a symlink to $(readlink "$f") — dropped, NOT merged back."
         rm -f "$f"
     done
+}
+
+# A box is "open" from its assembly until a teardown has saved it. The mark is what tells a crash
+# from a clean close: both leave an edited copy behind, and saving an already saved one again
+# would bring back a rule removed since.
+_open_mark() { echo "${SESSION_BASE%/*}/open"; }
+mark_box_open() { : >"$(_open_mark)"; }
+mark_box_saved() { rm -f "$(_open_mark)"; }
+
+# Before a cold start stages fresh copies over them: what a killed kib, or a dead laptop, left.
+rescue_unsaved_session() {
+    [ -e "$(_open_mark)" ] || return 0
+    echo "🛟 kib: this project's last box was not closed cleanly. Saving what it had changed first." >&2
+    merge_out_session
+    mark_box_saved
 }
 
 # Fold THIS project's changes back into canonical on the last terminal out — the only moment

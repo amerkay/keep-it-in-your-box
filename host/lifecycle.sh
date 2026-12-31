@@ -484,9 +484,11 @@ kib_bring_up() {
         # execute. Nothing is running yet, so exiting here strands nothing.
         kib_audit_gate launch
         confirm_rules_since_last_session
+        [ "$EPHEMERAL" = 1 ] || rescue_unsaved_session
         # Rebuild this project's config from canonical ~/.claude, then pin. Only here — never
         # while a container is attached to these bind-mounted files.
         assemble_session_dir
+        mark_box_open
         pin_global_config "$SESSION_BASE/.claude.json"
         start_container
         wait_for_container_ready
@@ -522,6 +524,7 @@ kib_cleanup() {
         if lock_fd -n -x 202; then
             teardown_container # stop the container first: the session files go quiescent
             merge_out_session  # then fold this project's changes back to canonical
+            mark_box_saved
             # …and say so if the repo grew something the host would run. `|| true` because
             # report mode returns the finding class, and this is the EXIT trap: a non-zero
             # here would overwrite the session's own exit status.

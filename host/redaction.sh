@@ -2,13 +2,14 @@
 # `.kibignore` redaction + the host-executed-config guard: the view (host/view, run here as an
 # NFS server the VM mounts) and the launch-time opt-out report, behind one small interface.
 #
-# Reads:  KIB_ROOT KIB_VIEW KIB_SCOPE_FILE KIB_HOST_ONLY CNAME PWD VIEW_STATE VIEW_MNT PATTERNS_STATE
+# Reads:  KIB_ROOT KIB_VIEW KIB_HOST_ONLY CNAME PWD VIEW_STATE VIEW_MNT PATTERNS_STATE
 #         PROJECT_RULES EPHEMERAL
 # Writes: REDACTION_ARGS
 # shellcheck disable=SC2034  # REDACTION_ARGS is consumed in host/lifecycle.sh
 
 KIB_RULE_FILE=".kibignore"
 KIB_GUARD_FILE_HOST="$KIB_ROOT/guest/policy/global.kibignore"
+KIB_SCOPE_FILE="$KIB_ROOT/guest/policy/claude-home.scope" # what a session ON ~/.claude may see
 
 # The rule checks are the view's own binary, so `.kibignore` has one matcher. The project's rule
 # file goes in on stdin, where the arguments say `-`.
@@ -226,7 +227,7 @@ verify_redaction_attach() {
     # A box from before the scope existed, or changed, shows what this one hides.
     if in_claude_home && ! cmp -s "$KIB_SCOPE_FILE" "$VIEW_STATE.scope"; then
         die "this box on ~/.claude was started by an older kib, so it may see your transcripts and" \
-            "logins. Refusing to attach: close its sessions, then run: kib global"
+            "logins. Refusing to attach: close its sessions, then relaunch."
     fi
     _reload_or_refuse_stale_rules "$PATTERNS_STATE"
 }

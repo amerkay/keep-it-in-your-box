@@ -89,7 +89,7 @@ KNOWN_PRIVATE = {
     ".claude.json.backup",
     ".claude.json.lock",
 }
-# `kib global` makes ~/.claude a git repo (host/global.sh).
+# Some users keep ~/.claude in git.
 KNOWN_REPO = {".git", ".gitignore", "README.md"}
 KNOWN = KNOWN_SHARED | KNOWN_PROJECT | KNOWN_PRIVATE | KNOWN_REPO
 

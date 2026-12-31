@@ -156,6 +156,48 @@ t_user_memory_roundtrip() {
 
 t_user_memory_roundtrip
 
+# A killed kib or a dead laptop: the next launch used to stage fresh copies over unsaved edits.
+t_crash_rescue() {
+    _a_fixture
+    local SHARED_BASE="$_a_dir/shared" CLAUDE_JSON="$_a_dir/claude.json" out
+    local host="$CLAUDE_HOME/CLAUDE.md"
+    SESSION_BASE="$_a_dir/state/session" # its parent holds the mark
+    mkdir -p "$SHARED_BASE" "$SESSION_BASE"
+    _launch() { rescue_unsaved_session && place_user_claude_md && stage_shared_settings && mark_box_open; }
+    _close() { merge_out_session && mark_box_saved; }
+    merge_out_credential() { :; }
+    _scope() { :; }
+
+    printf 'a\nb\nc\n' >"$host"
+    echo '{"a": 1}' >"$CLAUDE_HOME/settings.json"
+    _launch 2>/dev/null
+    echo 'unsaved rule' >>"$SESSION_BASE/CLAUDE.md"
+    echo '{"a": 1, "unsaved": 2}' >"$SHARED_BASE/settings.json"
+    out="$(_launch 2>&1)" # no _close: the crash
+    is "crash: the next launch saves the box's rules first" "a b c unsaved rule" \
+        "$(tr '\n' ' ' <"$host" | sed 's/ $//')"
+    is "crash: and its settings" 2 \
+        "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("unsaved"))' "$CLAUDE_HOME/settings.json")"
+    case "$out" in
+        *"not closed cleanly"*) pass "crash: the user is told" ;;
+        *) fail "a rescue said nothing" "$out" ;;
+    esac
+
+    # After a clean close the edited copy is still there: saving it again undid a later removal.
+    echo 'saved rule' >>"$SESSION_BASE/CLAUDE.md"
+    _close 2>/dev/null
+    printf 'A\nb\nc\n' >"$host"
+    out="$(_launch 2>&1)"
+    is "clean close: a rule removed since is not brought back, and nothing is said" "A b c" \
+        "$out$(tr '\n' ' ' <"$host" | sed 's/ $//')"
+    unset -f _launch _close merge_out_credential _scope
+    # shellcheck source=SCRIPTDIR/../../host/config.sh
+    . "$KIB_ROOT/host/config.sh" # the real _scope back
+    rm -rf "$_a_dir"
+}
+
+t_crash_rescue
+
 # settings.json from a box that closed late used to replace every host edit made since it opened.
 t_shared_settings_roundtrip() {
     _a_fixture
@@ -203,65 +245,35 @@ t_shared_settings_roundtrip() {
 
 t_shared_settings_roundtrip
 
-# `kib global`: ~/.claude as a git repo that can only ever hold the scope's names.
-t_global_repo() {
+# A session on ~/.claude itself: the project's CLAUDE.md is canonical, so no copy may shadow it.
+t_claude_home_memory() {
     _a_fixture
-    # shellcheck source=SCRIPTDIR/../../host/redaction.sh
-    . "$KIB_ROOT/host/redaction.sh" # its guard file names what git must not hold either
-    # shellcheck source=SCRIPTDIR/../../host/global.sh
-    . "$KIB_ROOT/host/global.sh"
     local HOME="$_a_dir" out # in_claude_home asks about $HOME/.claude
     CLAUDE_HOME="$_a_dir/.claude"
-    mkdir -p "$CLAUDE_HOME"/{skills/eta/node_modules/y,skills/synced/x,projects/p/memory,plugins,backups}
-    for out in CLAUDE.md settings.json .credentials.json .claude.json history.jsonl daemon.log \
-        CLAUDE.md.tmp.1.ab skills/eta/SKILL.md skills/eta/.env skills/eta/.env.production \
-        skills/eta/.env.example skills/eta/node_modules/y/index.js skills/synced/x/SKILL.md projects/p/t.jsonl \
-        projects/p/memory/MEMORY.md plugins/installed_plugins.json backups/CLAUDE.md.1; do
-        echo x >"$CLAUDE_HOME/$out"
-    done
-    global_repo_prepare 2>/dev/null
-    git -C "$CLAUDE_HOME" add -A
-    is "kib global: \`git add -A\` on the host takes the scope's names and nothing else" \
-        ".gitignore CLAUDE.md settings.json skills/eta/.env.example skills/eta/SKILL.md" \
-        "$(git -C "$CLAUDE_HOME" ls-files | tr '\n' ' ' | sed 's/ $//')"
-
-    echo '!/projects' >>"$CLAUDE_HOME/.gitignore"
-    is "kib global: a loosened .gitignore is put back, silently" "$(_global_gitignore)" \
-        "$(global_repo_prepare 2>&1)$(cat "$CLAUDE_HOME/.gitignore")"
-    echo 'my own' >"$CLAUDE_HOME/.gitignore"
-    out="$(global_repo_prepare 2>&1)"
-    case "$out$(cat "$CLAUDE_HOME/.gitignore")" in
-        *"is your own"*"my own") pass "kib global: a .gitignore kib did not write is kept, and named" ;;
-        *) fail "kib global replaced the user's own .gitignore" "$out" ;;
-    esac
-
-    # The project's CLAUDE.md is canonical itself there, so no session copy may shadow it.
+    mkdir -p "$CLAUDE_HOME/skills"
+    echo x >"$CLAUDE_HOME/CLAUDE.md"
     echo stale >"$SESSION_BASE/CLAUDE.md"
     (cd "$CLAUDE_HOME" && place_user_claude_md)
-    is "kib global: no second CLAUDE.md is staged" "" "$(ls "$SESSION_BASE")"
+    is "on ~/.claude: no second CLAUDE.md is staged" "" "$(ls "$SESSION_BASE")"
     echo 'saved to user memory' >"$SESSION_BASE/CLAUDE.md"
     out="$(cd "$CLAUDE_HOME" && merge_out_user_claude_md 2>&1)$(cat "$_a_dir"/CLAUDE.md.unmerged-*)"
     case "$out" in
-        *"edits the live one"*"saved to user memory"*) pass "kib global: memory saved beside the live file is kept, and named" ;;
-        *) fail "kib global lost a CLAUDE.md written to the config dir" "$out" ;;
+        *"edits the live one"*"saved to user memory"*) pass "on ~/.claude: memory saved beside the live file is kept, and named" ;;
+        *) fail "a session on ~/.claude lost a CLAUDE.md written to its config dir" "$out" ;;
     esac
     # A dotfiles link points outside that box, where only a copy can carry the rules in.
     mv "$CLAUDE_HOME/CLAUDE.md" "$_a_dir/dotfile" && ln -s "$_a_dir/dotfile" "$CLAUDE_HOME/CLAUDE.md"
     (cd "$CLAUDE_HOME" && place_user_claude_md)
-    is "kib global: a linked CLAUDE.md is still staged" x "$(cat "$SESSION_BASE/CLAUDE.md")"
+    is "on ~/.claude: a linked CLAUDE.md is still staged" x "$(cat "$SESSION_BASE/CLAUDE.md")"
     ln -s "$CLAUDE_HOME" "$_a_dir/other-name"
-    # shellcheck disable=SC2016 # the inner bash expands them
-    allow "kib global: ~/.claude is recognised under another name" \
-        bash -c 'HOME=$1; . "$2/host/core.sh"; . "$2/host/config.sh"; cd "$1/other-name" && in_claude_home' \
-        _ "$_a_dir" "$KIB_ROOT"
-    # shellcheck disable=SC2016 # the inner bash expands them
-    allow "kib global: a folder inside ~/.claude is an ordinary project" \
-        bash -c 'HOME=$1; . "$2/host/core.sh"; . "$2/host/config.sh"; cd "$1/.claude/skills" && ! in_claude_home' \
-        _ "$_a_dir" "$KIB_ROOT"
+    is "on ~/.claude: recognised under another name" yes \
+        "$(cd "$_a_dir/other-name" && in_claude_home && echo yes || echo no)"
+    is "a folder inside ~/.claude is an ordinary project" no \
+        "$(cd "$_a_dir/.claude/skills" && in_claude_home && echo yes || echo no)"
     rm -rf "$_a_dir"
 }
 
-t_global_repo
+t_claude_home_memory
 
 # What a launch passes on: the limited view and private plugins in ~/.claude, neither elsewhere.
 # shellcheck disable=SC2030 # a subshell on purpose: nothing it sets may leak
@@ -293,39 +305,37 @@ _a_attach() ( # <project>
     PATTERNS_STATE="$VIEW_STATE.patterns"
     cd "$1" && verify_redaction_attach 2>&1 && echo attached
 )
-t_global_launch() {
+t_claude_home_launch() {
     _a_fixture
-    # shellcheck source=SCRIPTDIR/../../host/global.sh
-    . "$KIB_ROOT/host/global.sh"
     local out
     CLAUDE_HOME="$_a_dir/.claude"
     mkdir -p "$_a_dir"/{.claude,project}
     out="$(_a_launch_args "$_a_dir/project")"
     case "$out" in
         *--scope-file*) fail "an ordinary project got ~/.claude's limited view" "$out" ;;
-        *"run: /bin/true nfs"*"/plugins:/run/kib/shared/plugins"*) pass "kib global: an ordinary project is unchanged" ;;
+        *"run: /bin/true nfs"*"/plugins:/run/kib/shared/plugins"*) pass "on ~/.claude: an ordinary project is unchanged" ;;
         *) fail "the launch steps did not run" "$out" ;;
     esac
     out="$(_a_launch_args "$_a_dir/.claude")" # the shared dir still has the last launch's plugins link
     case "$out" in
         *plugins*) fail "a session on ~/.claude reaches the shared plugin records" "$out" ;;
-        *"--scope-file $_a_dir/only/views/x.scope"*skills*) pass "kib global: ~/.claude gets the limited view and private plugins" ;;
+        *"--scope-file $_a_dir/only/views/x.scope"*skills*) pass "on ~/.claude: ~/.claude gets the limited view and private plugins" ;;
         *) fail "a session on ~/.claude is not limited to its scope" "$out" ;;
     esac
     # A box from an older kib has no scope on record: it sees everything, so nobody may join it.
     out="$(_a_attach "$_a_dir/.claude")"
-    is "kib global: a box limited to the current scope may be joined" "attached" "$out"
+    is "on ~/.claude: a box limited to the current scope may be joined" "attached" "$out"
     rm -f "$_a_dir/only/views/x.scope"
     case "$(_a_attach "$_a_dir/.claude")" in
-        *attached*) fail "kib global joined a box that sees all of ~/.claude" "" ;;
-        *"Refusing to attach"*) pass "kib global: a box without the scope is refused" ;;
+        *attached*) fail "kib joined a box that sees all of ~/.claude" "" ;;
+        *"Refusing to attach"*) pass "on ~/.claude: a box without the scope is refused" ;;
         *) fail "the attach check did not run" "" ;;
     esac
     is "an ordinary project is joined as before" "attached" "$(_a_attach "$_a_dir/project")"
     rm -rf "$_a_dir"
 }
 
-t_global_launch
+t_claude_home_launch
 
 # A box-planted symlink must never make the host copy its target into canonical.
 # shellcheck disable=SC2031 # _a_launch_args changes its own copy; _a_fixture sets this one

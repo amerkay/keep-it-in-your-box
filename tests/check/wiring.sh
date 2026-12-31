@@ -168,11 +168,11 @@ case "$guard_out" in
     *) fail "kib broker status from \$HOME produced unexpected output" "$(printf '%s' "$guard_out" | head -1)" ;;
 esac
 
-# `kib global` through the real bin/kib and the real start_container, up to `docker create`, which
-# only notes its arguments. A copy of kib whose last unit fakes what needs an engine: no real docker is
-# ever called. Run from a folder outside ~/.claude, where the box's paths used to be picked wrong.
+# A session on ~/.claude through the real bin/kib and the real start_container, up to `docker
+# create`, which only notes its arguments. A copy of kib whose last unit fakes what needs an engine:
+# no real docker is ever called.
 _g="$(cd "$(mktemp -d)" && pwd -P)"
-mkdir -p "$_g/kib" "$_g/home/.claude/projects" "$_g/elsewhere"
+mkdir -p "$_g/kib" "$_g/home/.claude/projects"
 cp -R "$KIB_ROOT/bin" "$KIB_ROOT/host" "$KIB_ROOT/guest" "$KIB_ROOT/kib" "$_g/kib/"
 echo rules >"$_g/home/.claude/CLAUDE.md"
 echo '{}' >"$_g/home/.claude/package.json" # implies a node_modules, which this view cannot hold
@@ -191,31 +191,30 @@ _view_ready() { true; }
 KIB_VIEW=/bin/true
 : & # the launch reads $! after each detach
 FAKES
-global_out="$(cd "$_g/elsewhere" && HOME="$_g/home" KIB_CONFIG="$_g/config" XDG_STATE_HOME="$_g/s" \
-    XDG_DATA_HOME="$_g/d" KIB_HOST_CLAUDE='' bash "$_g/kib/bin/kib" global 2>&1 </dev/null)"
+_g_out="$(cd "$_g/home/.claude" && HOME="$_g/home" KIB_CONFIG="$_g/config" XDG_STATE_HOME="$_g/s" \
+    XDG_DATA_HOME="$_g/d" KIB_HOST_CLAUDE='' bash "$_g/kib/bin/kib" 2>&1 </dev/null)"
 _g_dests="$(grep -oE '^[^:]+:/[^:]+' "$_g/home/created" | sed 's/.*://')"
 case "$_g_dests" in
-    *"$_g/home/.claude"*) pass "kib global: the box's project folder is ~/.claude" ;;
-    *) fail "kib global did not get as far as creating a box" "$(printf '%s' "$global_out" | tail -4)" ;;
+    *"$_g/home/.claude"*) pass "on ~/.claude: the box's project folder is ~/.claude" ;;
+    *) fail "kib in ~/.claude did not get as far as creating a box" "$(printf '%s' "$_g_out" | tail -4)" ;;
 esac
-is "kib global: no two mounts share a path (docker refuses the box)" "" \
+is "on ~/.claude: no two mounts share a path (docker refuses the box)" "" \
     "$(printf '%s\n' "$_g_dests" | sort | uniq -d)"
-is "kib global: nothing is mounted inside the view of ~/.claude" "" \
+is "on ~/.claude: nothing is mounted inside the view of ~/.claude" "" \
     "$(printf '%s\n' "$_g_dests" | grep "^$_g/home/.claude/." || true)"
 case "$(cat "$_g/home/started" 2>/dev/null)" in
-    *"--src $_g/home/.claude "*"--scope-file "*) pass "kib global: the view is limited to the scope" ;;
-    *) fail "kib global started an unlimited view" "$(cat "$_g/home/started")" ;;
+    *"--src $_g/home/.claude "*"--scope-file "*) pass "on ~/.claude: the view is limited to the scope" ;;
+    *) fail "kib in ~/.claude started an unlimited view" "$(cat "$_g/home/started")" ;;
 esac
 _g_shared="$(find "$_g/s" -type d -name shared | head -1)"
+is "a cold start marks its box open" yes "$([ -e "${_g_shared%/*}/open" ] && echo yes || echo no)"
 if [ -d "$_g_shared/plugins" ] && [ ! -L "$_g_shared/plugins" ]; then
-    pass "kib global: plugins/ is a real folder of that box's own"
+    pass "on ~/.claude: plugins/ is a real folder of that box's own"
 else
-    fail "kib global: plugins/ is missing or shared" "$(ls -l "$_g_shared")"
+    fail "on ~/.claude: plugins/ is missing or shared" "$(ls -l "$_g_shared")"
 fi
-is "kib global: ~/.claude is a repo with kib's .gitignore" '!/CLAUDE.md' \
-    "$(git -C "$_g/home/.claude" rev-parse --git-dir >/dev/null && grep '^!/CLAUDE.md$' "$_g/home/.claude/.gitignore")"
 rm -rf "$_g"
-unset _g _g_dests _g_shared global_out
+unset _g _g_dests _g_shared _g_out
 
 # The collision rule: an unknown first token must NEVER launch anything. `kib bash` used to
 # exec bash; it is now an error that names the replacement.
@@ -483,6 +482,15 @@ printf 'secrets\n*.pem\n!.env\n' >"$cr_t/proj/.kibignore"
 is "cold start: a new ! is refused with nobody to ask" refused "$(_cr_check)"
 rm "$cr_t/proj/.kibignore"
 is "cold start: a deleted .kibignore is refused with nobody to ask" refused "$(_cr_check)"
+# A crashed box's edits are saved before fresh copies land on them, and a saved box is marked so.
+is "cold start: rescue, then assemble, then mark open" \
+    "rescue_unsaved_session assemble_session_dir mark_box_open " \
+    "$(sed -n '/^kib_bring_up()/,/^}/p' "$KIB_ROOT/host/lifecycle.sh" \
+        | grep -oE '(rescue_unsaved_session|assemble_session_dir|mark_box_open)$' | tr '\n' ' ')"
+is "teardown: save, then mark saved" "merge_out_session mark_box_saved " \
+    "$(sed -n '/^kib_cleanup()/,/^}/p' "$KIB_ROOT/host/lifecycle.sh" \
+        | grep -oE '^ +(merge_out_session|mark_box_saved)' | tr -s ' \n' ' ' | sed 's/^ //')"
+
 # Before start_container, which stages the new rules and serves them.
 is "the cold-start check runs before the container starts" \
     "confirm_rules_since_last_session start_container " \

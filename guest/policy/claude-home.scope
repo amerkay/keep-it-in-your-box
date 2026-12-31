@@ -1,9 +1,8 @@
-# What a session opened ON ~/.claude may see (`kib global`), one top-level name a line.
+# What a session opened ON ~/.claude may see, one top-level name a line.
 #
 # An allowlist, because the rest of that folder is private: logins, every project's transcripts and
 # memories, history, caches. A name not listed here does not exist in the box, and a new Claude
-# version's new file stays hidden until someone adds it. The repo's .gitignore is generated from
-# this same list (host/global.sh), so what a session sees and what git may commit cannot differ.
+# version's new file stays hidden until someone adds it.
 #
 # `*` and `?` work. Case is exact: a look-alike spelling stays hidden.
 
@@ -24,5 +23,5 @@ keybindings.json.tmp.*
 [read-only]
 # Loaded by a host `claude`, which runs what it names: edits go through the vetted copy (/config).
 settings.json
-# Loosened here, `git add -A` on the host would commit transcripts. kib writes it.
+# Loosened here, `git add -A` on the host could commit transcripts, if you keep that folder in git.
 .gitignore
