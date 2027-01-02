@@ -10,7 +10,7 @@
 
 ## The box
 
-- A Docker container on gVisor: **no `sudo`, `apt` or Docker**, no host processes. Only the project, `~/.cache`, `$CLAUDE_CONFIG_DIR` and the shared folders listed under Guarded files outlive it; it is recreated once the last session for this project exits. The project is at its host path, but `/home/hostuser` exists only in here.
+- A Docker container on gVisor: **no `sudo`, `apt` or Docker**, no host processes. Only the project, `~/.cache`, `$CLAUDE_CONFIG_DIR` and the shared folders listed under Guarded files outlive it; it is recreated once the last session for this project exits. **`/tmp`, your scratchpad included, is wiped then:** a git worktree or unsaved work goes in `~/.cache/worktrees/`. The project is at its host path, but `/home/hostuser` exists only in here.
 - Project writes land on the host at once, except `node_modules`, `.pnpm-store`, `.venv`, `venv`, `target`, `.next`, `.nuxt`, `.turbo` and `.terraform` (up to six levels deep): those are this box's own volumes, built for Linux, and the host keeps its own. One created mid-session is a plain project folder until the next container; reinstall once then.
 - **Host-side work (docker, `kib`, systemd, host packages) is the user's, in a host terminal.** `!` runs in this container, never on the host. Give a fenced block they can paste whole: no `!`, no `$` prompts, real paths, short commands, one per line.
 - **A host edit raises no file-watch event in here.** Dev servers must poll: `CHOKIDAR_USEPOLLING` and `WATCHPACK_POLLING` are set; for a watcher that ignores both, turn polling on in its own config.

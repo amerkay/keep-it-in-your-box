@@ -330,6 +330,57 @@ case "$_vm_case" in
     *) fail "disk cleanup output or stamps are wrong" "$_vm_case" ;;
 esac
 
+# Download caches: "due" was emptied long ago, "busy" too but a box holds it, "new" never was.
+cat >"$_vm_dir/dc/docker" <<EOF
+#!/bin/sh
+case "\$*" in
+    "volume ls "*name=*) printf '%s\n' kib-proj-12345678-local-aaaaaaaa \
+        kib-proj-12345678-local-bbbbbbbb ;;
+    "volume ls "*) printf '%s\n' kib-due-aaaaaaaa-cache kib-due-aaaaaaaa-local-dba27c31 \
+        kib-busy-bbbbbbbb-cache kib-new-cccccccc-cache other-cache ;;
+    "ps "*busy*) echo 0123456789ab ;;
+    "run "*) echo "\$*" | grep -o 'kib-[^ ]*:/v/[^ ]*' >>"$_vm_dir/dc/run" ;;
+    "volume rm "*) shift 2 && echo "\$*" >"$_vm_dir/dc/rm" ;;
+esac
+EOF
+_vm_t_downloads() {
+    IMAGE_NAME=img && mkdir -p "$KIB_TRIMMED"
+    touch -t 202001010000 "$KIB_TRIMMED/kib-due-aaaaaaaa" "$KIB_TRIMMED/kib-busy-bbbbbbbb"
+    _disk_downloads && _disk_downloads
+}
+_vm_case="$(_vm_run "$_vm_dir/dc:$PATH" _vm_t_downloads)"
+is "only a closed project's due caches are emptied, once, its own volumes mounted alone" \
+    "kib-due-aaaaaaaa-cache:/v/cache
+kib-due-aaaaaaaa-local-dba27c31:/v/kib-due-aaaaaaaa-local-dba27c31" \
+    "$(cat "$_vm_dir/dc/run" 2>/dev/null)"
+case "$_vm_case" in
+    *"in the background: due"*"none due"*) pass "the cleanup names the caches it empties" ;;
+    *) fail "the download cache line is wrong" "$_vm_case" ;;
+esac
+_vm_t_locals() { CNAME=kib-proj-12345678 && drop_local_volumes "$1"; }
+_vm_run "$_vm_dir/dc:$PATH" _vm_t_locals "kib-proj-12345678-local-aaaaaaaa
+" >/dev/null
+is "a volume whose build folder is gone is deleted, a live one kept" \
+    "kib-proj-12345678-local-bbbbbbbb" "$(cat "$_vm_dir/dc/rm")"
+
+# The trim itself, on a scratch cache: a killed run's leftover goes too, a link's target stays.
+_vm_c="$_vm_dir/dc/v/cache" _vm_l="$_vm_dir/dc/v/kib-due-aaaaaaaa-local-dba27c31"
+mkdir -p "$_vm_c/uv/builds-v0/.tmpX" "$_vm_c/npm.kib-trash" "$_vm_c/uv-tools" "$_vm_c/postgres" \
+    "$_vm_c/pnpm-store/v10/files/00" "$_vm_c/pnpm-store/v10/links" \
+    "$_vm_c/pnpm-store/v11/projects" "$_vm_dir/dc/outside/keep" \
+    "$_vm_l/.cache/e2e-output" "$_vm_l/.pnpm" "$_vm_l/npm" "$_vm_l/yarn"
+: >"$_vm_c/pnpm-store/v11/index.db"
+ln -s "$_vm_dir/dc/outside" "$_vm_c/mypy"
+_vm_t_trim() { sh -c "$DOWNLOADS_TRIM" _ "$1"; }
+_vm_run "$PATH" _vm_t_trim "$_vm_dir/dc/v" >/dev/null
+is "emptying downloads keeps tools, databases and pnpm's links" \
+    "pnpm-store pnpm-store/v10 pnpm-store/v10/links pnpm-store/v11 pnpm-store/v11/projects postgres uv-tools " \
+    "$(cd "$_vm_c" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')"
+is "a symlink in the cache is removed, never followed" "keep" "$(ls "$_vm_dir/dc/outside")"
+is "node_modules loses only its .cache, never a package named like a download cache" \
+    ".pnpm npm yarn " "$(find "$_vm_l" -mindepth 1 | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')"
+unset _vm_c _vm_l
+
 # host/gvisor-install.sh: a finished build is reused as is; a failed one is never marked finished,
 # so the next launch rebuilds instead of registering a half-built runsc.
 mkdir -p "$_vm_dir/gv/built" "$_vm_dir/gvbin" && touch "$_vm_dir/gv/built/.kib-built"

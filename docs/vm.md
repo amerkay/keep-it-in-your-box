@@ -39,7 +39,7 @@ If `/dev/kvm` is missing, turn on virtualization (VT-x / AMD-V) in your BIOS. If
   project's cache volume (`kib-<project>-<hash>-cache`), so a reinstall copies instead of
   downloading.
 - **Docker uses its classic storage**, one copy of each image instead of two. An older VM is moved once at its next start, and the image rebuilds once.
-- **It cleans up after itself**, once a day at a project's last exit, and shows what it freed: stopped containers, old kib images, unused base images, the build cache (the image carries its own, so a rebuild stays fast), and the volumes of any project closed for 14 days. A `fstrim` then hands the space back to your disk; the VM's idle stop also clears apt's cache and old logs. Set the days with `cleanup_days = 30` in `~/.keep-it-in-your-box/config`, or `0` to keep every project's volumes.
+- **It cleans up after itself**, once a day at a project's last exit, and shows what it freed: stopped containers, old kib images, unused base images, the build cache (the image carries its own, so a rebuild stays fast), and the volumes of any project closed for 14 days. Every 14 days it also empties each closed project's download caches (uv, pnpm, npm, pixi, Python) and each `node_modules/.cache`, in the background; installed tools and databases stay. A project's next start deletes the volumes of build folders that are gone. A `fstrim` then hands the space back to your disk; the VM's idle stop also clears apt's cache and old logs. Set the days with `cleanup_days = 30` in `~/.keep-it-in-your-box/config`, or `0` to keep every project's volumes and downloads.
 
 ## Limits
 

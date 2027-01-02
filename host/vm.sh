@@ -5,7 +5,7 @@
 # set, so it never restarts for a project; projects reach it only as their redacted views, which
 # it mounts from the host over NFS (vm_view_mount).
 #
-# Reads:  KIB_CONFIG KIB_STATE_ROOT KIB_ROOT HOME LIMA_VM_TYPE LIMA_MOUNT_TYPE
+# Reads:  KIB_CONFIG KIB_STATE_ROOT KIB_ROOT HOME LIMA_VM_TYPE LIMA_MOUNT_TYPE CNAME IMAGE_NAME
 # Writes: DOCKER_HOST DOCKER_CONFIG (exported) _KIB_ENGINE_VM KIB_HOST_GATEWAY VM_MOUNTS VM_WANT
 #         PATH GVISOR_* GOLANG_IMAGE
 # shellcheck disable=SC2034
@@ -442,7 +442,8 @@ _vm_oom() {
 # ── Disk cleanup ────────────────────────────────────────────────
 # Once a day, at a project's last exit: what only grows otherwise. A project's volumes go once it
 # has been closed for `cleanup_days`; Docker refuses one in use, so an open project keeps its own.
-KIB_USED="$KIB_STATE_ROOT/.used" # one stamp per project, touched at each last exit
+KIB_USED="$KIB_STATE_ROOT/.used"       # one stamp per project, touched at each last exit
+KIB_TRIMMED="$KIB_STATE_ROOT/.trimmed" # one stamp per project: its download caches last emptied
 DISK_CLEANED="$KIB_STATE_ROOT/disk-cleanup"
 
 disk_cleanup() {
@@ -458,6 +459,7 @@ disk_cleanup() {
     # The image carries its own cache (tools/build-image.sh), so this one may go whole.
     ! engine_lima || _disk_step "build cache" builder prune -af
     _disk_projects
+    _disk_downloads
     engine_lima || return 0
     # Docker frees pruned layers lazily, so this trim misses some; the idle stop trims again.
     vm_root fstrim -a >/dev/null 2>&1 || true
@@ -480,11 +482,58 @@ _disk_projects() { # every project closed longer than cleanup_days loses its vol
         [ -n "$(find "$KIB_USED/$p" -mtime +"$KIB_CFG_CLEANUP_DAYS")" ] || continue
         # shellcheck disable=SC2046 # one volume name per word
         docker volume rm $(printf '%s\n' "$vols" | grep "^$p-") >/dev/null 2>&1 \
-            && gone="${gone:+$gone, }$(printf '%s' "$p" | sed 's/^kib-//; s/-[0-9a-f]\{8\}$//')"
-        rm -f "$KIB_USED/$p" # an open one is stamped again at its own exit
+            && gone="${gone:+$gone, }$(_project_name "$p")"
+        rm -f "$KIB_USED/$p" "$KIB_TRIMMED/$p" # an open one is stamped again at its own exit
     done
     printf '   %-20s%s (closed over %s days)\n' "unused projects" "${gone:-none}" \
         "$KIB_CFG_CLEANUP_DAYS" >&2
+}
+# What tools download or build again by themselves: in a project's ~/.cache ($1/cache), and the
+# .cache of each node_modules. Renamed first, so a session that opens meanwhile never installs from
+# a half-deleted cache. Kept: installed tools, databases, and pnpm's `links` and `projects`, which
+# a global virtual store's node_modules points into.
+# shellcheck disable=SC2016 # the container's shell expands it
+DOWNLOADS_TRIM='cd "$1/cache" || exit
+for d in uv pnpm npm rattler pip yarn go-build node-gyp pycache mypy ruff pnpm-store/v*/* \
+    ../*-local-*/.cache; do
+    case "$d" in */links | */projects | *.kib-trash) continue ;; esac
+    [ ! -e "$d" ] || mv "$d" "$d.kib-trash"
+done
+rm -rf ./*.kib-trash pnpm-store/v*/*.kib-trash ../*-local-*/.cache.kib-trash'
+
+# Every closed project, each once per cleanup_days: an open one is in use, and goes another day.
+# One container per project, with only its volumes: a symlink its box planted reaches no other.
+_disk_downloads() {
+    local vols vol l p names="" mounts
+    [ "$KIB_CFG_CLEANUP_DAYS" -gt 0 ] 2>/dev/null || return 0
+    mkdir -p "$KIB_TRIMMED"
+    vols="$(docker volume ls -q 2>/dev/null)"
+    for vol in $(printf '%s\n' "$vols" | grep -E '^kib-.*-cache$'); do
+        p="${vol%-cache}"
+        [ -e "$KIB_TRIMMED/$p" ] || touch "$KIB_TRIMMED/$p" # first seen: its clock starts now
+        [ -n "$(find "$KIB_TRIMMED/$p" -mtime +"$KIB_CFG_CLEANUP_DAYS")" ] || continue
+        [ -z "$(docker ps -aq --filter "volume=$vol" 2>/dev/null)" ] || continue
+        mounts=(-v "$vol:/v/cache")
+        for l in $(printf '%s\n' "$vols" | grep "^$p-local-"); do mounts+=(-v "$l:/v/$l"); done
+        docker run -d --rm --pull never --network none --entrypoint "" "${mounts[@]}" \
+            "$IMAGE_NAME" sh -c "$DOWNLOADS_TRIM" _ /v >/dev/null 2>&1 || continue
+        touch "$KIB_TRIMMED/$p"
+        names="${names:+$names, }$(_project_name "$p")"
+    done
+    printf '   %-20s%s\n' "download caches" \
+        "${names:+emptying in the background: }${names:-none due}" >&2
+}
+_project_name() { printf '%s' "$1" | sed 's/^kib-//; s/-[0-9a-f]\{8\}$//'; }
+
+# A build folder's volume outlives the folder (a deleted worktree, an old build output): nothing
+# else names it. Docker refuses one in use.
+drop_local_volumes() { # <volumes to keep, one per line>
+    local vol gone=""
+    for vol in $(docker volume ls -q --filter "name=$CNAME-local-" 2>/dev/null); do
+        printf '%s\n' "$1" | grep -qxF -- "$vol" || gone="$gone $vol"
+    done
+    # shellcheck disable=SC2086 # one volume name per word
+    [ -z "$gone" ] || docker volume rm $gone >/dev/null 2>&1 || true
 }
 _vm_disk_size() {
     du -k "$(limactl list --format '{{.Dir}}' "$KIB_VM_NAME" 2>/dev/null)/disk" 2>/dev/null \

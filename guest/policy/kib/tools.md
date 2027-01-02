@@ -1,6 +1,6 @@
 # Installing tools and services in a kib box
 
-Everything goes to this project's `~/.cache`: it outlives the container, never touches the host, and no other project sees it. **It is deleted once the project has been closed for 14 days** (`cleanup_days`), databases included: tell the user before keeping data there that can't be rebuilt. Services don't survive a new container: start them each session, stop them when done.
+Everything goes to this project's `~/.cache`: it outlives the container, never touches the host, and no other project sees it. **It is deleted once the project has been closed for 14 days** (`cleanup_days`), databases included: tell the user before keeping data there that can't be rebuilt. Every 14 days kib also empties the download caches in it (`uv`, `pnpm-store`, `pnpm`, `npm`, `rattler`, `go-build`, ...) and every `node_modules/.cache`, so never keep anything there that can't be rebuilt; installed tools stay. Services don't survive a new container: start them each session, stop them when done.
 
 - **Node:** `nvm install` (reads `.nvmrc`) or `nvm install 22`. The last one installed is this project's default in later sessions; `nvm alias default 20` changes it. `nvm use 20` holds for this terminal, your later tool calls included. A fresh project has no Node, so `npx` MCP servers fail until you install one; then ask the user to run `/mcp` to reconnect them.
 - **pnpm, yarn:** `npm i -g pnpm@<version from packageManager>`, once per Node version. Never set `store-dir` or `cache-dir` to a folder in the project.

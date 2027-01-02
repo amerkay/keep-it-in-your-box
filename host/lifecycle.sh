@@ -310,12 +310,17 @@ start_container() {
     # Build and install folders live on volumes: off the view (installs are ×5 faster) and off
     # the host, built for Linux. Kept like the cache; one made mid-session is on the view until
     # the next container. The entrypoint gives each root to the user.
-    local d dirs=""
+    local d vol dirs="" vols=""
     while IFS= read -r d; do
-        ARGS+=(-v "$CNAME-local-$(hash8 "$d"):$PWD/$d")
+        vol="$CNAME-local-$(hash8 "$d")"
+        ARGS+=(-v "$vol:$PWD/$d")
         dirs="$dirs$PWD/$d
 "
+        vols="$vols$vol
+"
     done < <(local_dirs)
+    # None found may be a failed look at the view, so that deletes nothing.
+    [ -z "$vols" ] || drop_local_volumes "$vols"
     ARGS+=(-e KIB_LOCAL_DIRS="$dirs")
 
     local git_name git_email
@@ -514,6 +519,7 @@ kib_cleanup() {
 
     if [ "$EPHEMERAL" = 1 ]; then
         teardown_container
+        drop_local_volumes "" # its name dies with it, so no later launch would find them
         [ -n "${EPH_ROOT:-}" ] && rm -rf "$EPH_ROOT"
     else
         # Last terminal out? Drop the shared lock, then try to take it exclusively — which
